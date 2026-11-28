@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 
 import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from './travel-memory-family-photo-preservation.mjs'
@@ -24,6 +27,28 @@ test('Keychain handoff is fixed to the role service, checks the digest and clear
   await assert.rejects(readFamilyPhotoKeychain({ ...options, digest: hash('other'), read: async () => ({ stdout: mismatched }) }),
     /scoped Keychain handoff failed/)
   assert(mismatched.every(byte => byte === 0))
+})
+
+test('R2 reads require the exact bound helper and never fall back to security', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'family-photo-helper-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'helper')
+  await writeFile(file, 'fixture helper')
+  const value = { accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) }
+  let calls = 0
+  const options = { kind: 'reader', account: 'tien-hsinglee', digest: hash(value.accessKeyId),
+    signal: new AbortController().signal, helper: { path: file, sha256: hash('fixture helper') },
+    async read(command, args) {
+      calls++
+      assert.equal(command, file)
+      assert.deepEqual(args, ['read', 'reader'])
+      return { stdout: Buffer.from(JSON.stringify(value)) }
+    } }
+  assert.deepEqual(await readFamilyPhotoKeychain(options), value)
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, helper: undefined }), /scoped Keychain handoff failed/)
+  await writeFile(file, 'changed')
+  await assert.rejects(readFamilyPhotoKeychain(options), /scoped Keychain handoff failed/)
+  assert.equal(calls, 1)
 })
 
 test('protected snapshots reject ownership or visibility drift and unapproved exclude ids', async () => {
