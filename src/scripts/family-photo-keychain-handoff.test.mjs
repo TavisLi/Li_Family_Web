@@ -38,6 +38,16 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       const denied = run(p, planSha, approvalSha)
       assert.equal(await new Promise(resolve => denied.once('close', resolve)), 1)
     }
+    await writeFile(path.join(a.folder, 'handoff-approval.json'), b.approval)
+    let denied = run(a, a.planSha, hash(b.approval))
+    assert.equal(await new Promise(resolve => denied.once('close', resolve)), 1)
+    await writeFile(path.join(a.folder, 'handoff-approval.json'), a.approval)
+    const changed = { ...JSON.parse(a.plan), scope: JSON.parse(b.plan).scope }
+    const changedBytes = Buffer.from(JSON.stringify(changed))
+    await writeFile(path.join(a.folder, 'handoff-plan.json'), changedBytes)
+    denied = run(a, hash(changedBytes), hash(a.approval))
+    assert.equal(await new Promise(resolve => denied.once('close', resolve)), 1)
+    await writeFile(path.join(a.folder, 'handoff-plan.json'), a.plan)
     for (const p of [a, b]) {
       const child = run(p), closed = new Promise(resolve => child.once('close', resolve)), roles = []
       for await (const line of createInterface({ input: child.stdout })) {
