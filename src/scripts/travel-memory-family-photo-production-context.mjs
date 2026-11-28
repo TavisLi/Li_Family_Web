@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { readFamilyMediaSnapshot } from './travel-memory-family-media-read.mjs'
@@ -19,11 +21,18 @@ const keychainServices = Object.freeze({
   parent: prefix + 'private-r2-writer-parent',
 })
 
-export async function readFamilyPhotoKeychain({ kind, account, digest, signal, read = exec }) {
+export async function readFamilyPhotoKeychain({ kind, account, digest, signal, helper, read = exec }) {
   assert(Object.hasOwn(keychainServices, kind) && account === 'tien-hsinglee' && /^[a-f0-9]{64}$/.test(digest))
   let buffer
   try {
-    const result = await read('/usr/bin/security', ['find-generic-password', '-a', account, '-s', keychainServices[kind], '-w'],
+    const r2 = kind === 'parent' || kind === 'reader'
+    if (r2) {
+      assert(helper && path.isAbsolute(helper.path) && /^[a-f0-9]{64}$/.test(helper.sha256))
+      assert.equal(sha(await readFile(helper.path)), helper.sha256, 'BLOCK: Keychain helper drift')
+    }
+    const command = r2 ? helper.path : '/usr/bin/security'
+    const args = r2 ? ['read', kind] : ['find-generic-password', '-a', account, '-s', keychainServices[kind], '-w']
+    const result = await read(command, args,
       { encoding: 'buffer', timeout: 120000, maxBuffer: 8192, signal })
     buffer = result.stdout
     assert(Buffer.isBuffer(buffer))
@@ -47,7 +56,7 @@ export async function readFamilyPhotoKeychain({ kind, account, digest, signal, r
 // The sealed entry binds the CA/pg factory, scope and handoff receipts before calling this.
 export async function bindFamilyPhotoProductionContext({
   planPath, review, prepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, loadOriginal,
-  signal, guard, endMs, saveEvidence,
+  signal, guard, endMs, saveEvidence, keychainHelper,
 }) {
   const { plan } = review
   const scope = { environment: 'production', slug: plan.slug, locale: plan.locale, bucket: plan.bucket,
@@ -64,7 +73,8 @@ export async function bindFamilyPhotoProductionContext({
   const read = async kind => {
     guard()
     expires(kind)
-    return readFamilyPhotoKeychain({ kind, account: 'tien-hsinglee', digest: credentialEvidence[kind].digest, signal })
+    return readFamilyPhotoKeychain({ kind, account: 'tien-hsinglee', digest: credentialEvidence[kind].digest, signal,
+      helper: kind === 'parent' || kind === 'reader' ? keychainHelper : undefined })
   }
   const writer = { id: credentialEvidence.admin.id, ...await read('admin') }
   const reader = { id: credentialEvidence.family.id, ...await read('family') }
