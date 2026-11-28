@@ -4,7 +4,6 @@ import { spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeHandoff } from './family-photo-keychain-form.mjs'
 
 const scripts = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -19,9 +18,6 @@ try {
   const bytes = await readFile(path.join(root, 'handoff-plan.json'))
   assert.equal(sha(bytes), expectedPlan)
   const plan = JSON.parse(bytes)
-  assert.equal(plan.case, 'TA-MEM-REAL-001')
-  assert.equal(plan.account, '4c01c77e704e10d493bdc1912bb12076')
-  assert.equal(plan.bucket, 'li-family-web-family-media-prod')
   assert.deepEqual(plan.roles, ['parent', 'reader'])
   assert.deepEqual(plan.permissions, ['Object Read & Write', 'Object Read only'])
   assert.equal(plan.maxLifetimeHours, 24)
@@ -29,14 +25,18 @@ try {
   assert.equal(plan.s3Requests, 0)
   const sources = { 'family-photo-keychain-handoff.mjs': path.join(scripts, 'family-photo-keychain-handoff.mjs'),
     'family-photo-keychain-form.mjs': path.join(scripts, 'family-photo-keychain-form.mjs'),
+    'family-photo-keychain-scope.mjs': path.join(scripts, 'family-photo-keychain-scope.mjs'),
     'travel-memory-family-photo-keychain.swift': path.join(scripts, 'travel-memory-family-photo-keychain.swift'),
     'keychain-helper': path.join(root, 'keychain-helper') }
   for (const [name, file] of Object.entries(sources)) {
     assert(pattern.test(plan.files[name] ?? '') && sha(await readFile(file)) === plan.files[name])
   }
+  const { validateHandoffScope } = await import('./family-photo-keychain-scope.mjs')
+  const scope = validateHandoffScope(plan.scope)
   if (mode === '--inspect') {
     console.log(JSON.stringify({ status: 'PASS_OFFLINE', planSha256: expectedPlan }))
   } else {
+    const { makeHandoff } = await import('./family-photo-keychain-form.mjs')
     const approvalBytes = await readFile(path.join(root, 'handoff-approval.json'))
     assert.equal(sha(approvalBytes), expectedApproval)
     const approval = JSON.parse(approvalBytes)
@@ -55,7 +55,8 @@ try {
         authorize()
         const input = Buffer.from(JSON.stringify(value))
         try {
-          const child = spawn(path.join(root, 'keychain-helper'), [role], { env: {}, stdio: ['pipe', 'ignore', 'ignore'] })
+          const child = spawn(path.join(root, 'keychain-helper'), ['write', role, scope.caseId, scope.keychainAccount],
+            { env: {}, stdio: ['pipe', 'ignore', 'ignore'] })
           const timer = setTimeout(() => child.kill('SIGTERM'), Math.min(120000, Math.max(1, stop - Date.now())))
           try {
             child.stdin.on('error', () => {})

@@ -13,7 +13,7 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 test('Keychain handoff is fixed to the role service, checks the digest and clears the read buffer', async () => {
   const session = 'synthetic.header.value'
   const stdout = Buffer.from(JSON.stringify({ session }))
-  const options = { kind: 'family', account: 'tien-hsinglee', digest: hash(session), signal: new AbortController().signal,
+  const options = { kind: 'family', caseId: 'TA-MEM-REAL-001', account: 'tien-hsinglee', digest: hash(session), signal: new AbortController().signal,
     async read(file, args, options) {
       assert.equal(file, '/usr/bin/security')
       assert.deepEqual(args, ['find-generic-password', '-a', 'tien-hsinglee', '-s', 'TA-MEM-REAL-001:payload-family', '-w'])
@@ -36,15 +36,18 @@ test('R2 reads require the exact bound helper and never fall back to security', 
   await writeFile(file, 'fixture helper')
   const value = { accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) }
   let calls = 0
-  const options = { kind: 'reader', account: 'tien-hsinglee', digest: hash(value.accessKeyId),
-    signal: new AbortController().signal, helper: { path: file, sha256: hash('fixture helper') },
+  const scope = { caseId: 'SYNTHETIC-A', accountId: '1'.repeat(32), bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
+  const options = { kind: 'reader', caseId: scope.caseId, account: scope.keychainAccount, digest: hash(value.accessKeyId),
+    signal: new AbortController().signal, helper: { path: file, sha256: hash('fixture helper'), scope }, expectedScope: scope,
     async read(command, args) {
       calls++
       assert.equal(command, file)
-      assert.deepEqual(args, ['read', 'reader'])
+      assert.deepEqual(args, ['read', 'reader', scope.caseId, scope.keychainAccount])
       return { stdout: Buffer.from(JSON.stringify(value)) }
     } }
   assert.deepEqual(await readFamilyPhotoKeychain(options), value)
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, caseId: 'SYNTHETIC-B' }), /scoped Keychain handoff failed/)
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, expectedScope: { ...scope, bucket: 'fixture-b-bucket' } }), /scoped Keychain handoff failed/)
   await assert.rejects(readFamilyPhotoKeychain({ ...options, helper: undefined }), /scoped Keychain handoff failed/)
   await writeFile(file, 'changed')
   await assert.rejects(readFamilyPhotoKeychain(options), /scoped Keychain handoff failed/)
