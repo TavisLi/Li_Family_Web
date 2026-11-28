@@ -98,6 +98,7 @@ const files = [
   'src/scripts/travel-memory-family-photo-writer.test.mjs',
   'src/scripts/travel-memory-family-photo-production.test.mjs',
   'src/scripts/travel-memory-family-photo-handoff.test.mjs',
+  'src/scripts/family-photo-keychain-handoff.test.mjs',
   'src/scripts/travel-memory-family-photo-reconcile.test.mjs',
   'src/scripts/travel-memory-source-contract.test.ts',
   'src/scripts/travel-memory-source-v2.test.ts',
@@ -136,7 +137,7 @@ const selected = files.filter(file => {
     file.startsWith('src/features/member/') || file === 'src/lib/site-metadata.test.ts' ||
     file === 'src/lib/data/auth-session.test.ts' || file === 'src/payload/access/is-admin.test.ts' ||
     file === 'src/payload/collections/users.test.ts'
-  return file.startsWith('src/scripts/issue180/') || file.includes('travel') || file.includes('seed-') || file.includes('daily-hero') ||
+  return file === 'src/scripts/family-photo-keychain-handoff.test.mjs' || file.startsWith('src/scripts/issue180/') || file.includes('travel') || file.includes('seed-') || file.includes('daily-hero') ||
     file === 'src/payload/r2.test.ts' || file === 'src/payload/r2-preview.test.ts' || file === 'src/lib/data/family-media-response.test.ts'
 })
 if (!selected.length) throw new Error(`No tests selected for ${group}`)
