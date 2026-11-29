@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { parseMemorySourceV2 } from './travel-memory-source-v2.ts'
 import { importMemoryV2, memorySlugVersionCount, planMemoryV2, readMemoryV2Inventory, sourceMediaReferences } from './travel-memory-v2-import.ts'
 import { resolveRegistryEntry, resolveRegistryMediaId, validateMediaRegistry } from './travel-memory-media-registry.ts'
@@ -97,6 +98,32 @@ export async function applyReviewedNewMemory(payload, input, approvedPreview, so
   const registry = validateMediaRegistry(JSON.parse(input.registryBytes), source.slug)
   return importMemoryV2(payload, source, { apply: true, assetRoot: '', sourceFile, registry,
     environment: input.environment, reviewedNew: { plan: approvedPreview.plan, inventory: JSON.parse(input.inventoryBytes).inventory } })
+}
+
+// Reconcile a missing/uncertain commit receipt against the approved before-image
+// and a separately verified readback. This returns evidence, never a retry decision.
+export function reconcileNewMemoryRecovery({ preview, beforeBytes, current, expectedMemoryId }) {
+  assert.equal(preview.status, 'PREVIEW')
+  assert.equal(digest(beforeBytes), preview.inventorySha256, 'BLOCK: draft before-image drift')
+  const before = JSON.parse(beforeBytes)
+  assert.equal(before.ownerCount, 0)
+  assert.equal(before.versionCount, 0)
+  assert(!before.inventory.memory && !before.inventory.allLocales.memory &&
+    before.inventory.days.length === 0 && before.inventory.allLocales.days.length === 0)
+  for (const field of ['slug', 'environment', 'locale']) {
+    assert.equal(before[field], preview[field])
+    assert.equal(current[field], preview[field])
+  }
+  if (isDeepStrictEqual(before, current)) return { status: 'NO_EFFECT_OBSERVED' }
+  if (expectedMemoryId != null) {
+    try {
+      verifyNewMemory(preview, current, expectedMemoryId)
+      return { status: 'COMMITTED_VERIFIED', memoryId: expectedMemoryId }
+    } catch {
+      return { status: 'UNKNOWN' }
+    }
+  }
+  return { status: 'UNKNOWN' }
 }
 
 export function verifyNewMemory(preview, snapshot, expectedMemoryId) {
