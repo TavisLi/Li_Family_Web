@@ -79,11 +79,14 @@ function projectObservation(rows, key, sourcePath) {
   if (rows.length === 1 && rows[0].id === null) return { state: 'ABSENT_CONFIRMED' }
   if (rows.length !== 1) return { state: 'CONFLICT' }
   const row = rows[0]
+  const bytes = typeof row.bytes === 'string' && /^(0|[1-9][0-9]*)$/.test(row.bytes)
+    ? Number(row.bytes) : row.bytes
+  if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 32 * 1024 * 1024) return { state: 'CONFLICT' }
   if (!Number.isSafeInteger(row.id) || row.id <= 0 || row.family_key_matches !== true ||
       row.alias_matches !== true || row.has_owner !== false || row.public_storage !== false ||
       !isFamilyAssetKey(row.alt_text_sha)) return { state: 'CONFLICT' }
   return { state: 'FOUND', id: row.id, familyAssetKey: key, sourcePath, ownerId: null,
-    publicStorage: false, type: row.type, mimeType: row.mime_type, bytes: row.bytes, altTextSha256: row.alt_text_sha }
+    publicStorage: false, type: row.type, mimeType: row.mime_type, bytes, altTextSha256: row.alt_text_sha }
 }
 
 // query must use the approved, bounded read-only transaction. verifyVisibility
