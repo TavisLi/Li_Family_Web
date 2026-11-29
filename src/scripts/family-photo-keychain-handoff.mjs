@@ -40,6 +40,16 @@ try {
   for (const [name, file] of Object.entries(sources)) {
     assert(pattern.test(plan.files[name] ?? '') && sha(await readFile(file)) === plan.files[name])
   }
+  const verifyDispatchIntegrity = async () => {
+    assert.equal(await realpath(root), root, 'BLOCK: packet path changed')
+    const current = await lstat(root, { bigint: true })
+    assert(current.isDirectory() && current.uid === BigInt(process.getuid()) && (current.mode & 0o077n) === 0n)
+    assert.deepEqual({ device: current.dev.toString(), inode: current.ino.toString() }, plan.packetIdentity,
+      'BLOCK: packet directory changed')
+    assert.equal(sha(await readFile(path.join(root, 'handoff-plan.json'))), expectedPlan, 'BLOCK: plan changed')
+    assert.equal(sha(await readFile(sources['keychain-helper'])), plan.files['keychain-helper'],
+      'BLOCK: Keychain helper changed')
+  }
   const { validateHandoffScope, handoffScopeFingerprint } = await import('./family-photo-keychain-scope.mjs')
   const scope = validateHandoffScope(plan.scope)
   const scopeFingerprint = handoffScopeFingerprint(scope)
@@ -71,6 +81,7 @@ try {
         if (role === 'reader') assert.notEqual(identity, parentDigest, 'BLOCK: credentials must differ')
         const input = Buffer.from(JSON.stringify(value))
         try {
+          await verifyDispatchIntegrity()
           await authorize()
           writeStarted = true
           possiblePartial = true
@@ -82,6 +93,8 @@ try {
             child.stdin.end(input)
             const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
             assert.equal(code, 0, 'BLOCK: Keychain handoff')
+            await authorize()
+            await verifyDispatchIntegrity()
             await authorize()
             const output = await new Promise((resolve, reject) => {
               const reader = execFile(path.join(root, 'keychain-helper'),
@@ -99,6 +112,7 @@ try {
               assert.equal(sha(restored.accessKeyId), identity)
               assert.equal(sha(restored.secretAccessKey), sha(value.secretAccessKey))
             } finally { output.fill(0) }
+            await verifyDispatchIntegrity()
             await authorize()
             if (role === 'parent') parentDigest = identity
             savedIdentityDigest = identity
@@ -114,6 +128,7 @@ try {
         providerStatus: 'UNKNOWN' }) + '\n', { flag: 'wx', mode: 0o600 })
       assert(saved, 'BLOCK: handoff incomplete')
     }
+    await verifyDispatchIntegrity()
     await authorize()
     console.log(JSON.stringify({ status: 'PASS_LOCAL_HANDOFF', productionS3Requests: 0 }))
   }

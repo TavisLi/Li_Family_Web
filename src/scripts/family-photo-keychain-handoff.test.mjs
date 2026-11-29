@@ -35,9 +35,17 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
     const names = ['family-photo-keychain-handoff.mjs', 'family-photo-keychain-plan.mjs', 'family-photo-keychain-form.mjs',
       'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift']
     for (const name of names) await cp(path.join(here, name), path.join(scripts, name))
-    async function packet(label, drops = false, lifetimeMs = 60000) {
+    async function packet(label, drops = false, lifetimeMs = 60000, mutateAfterWrite = '', mutateDuringRead = '') {
       const folder = path.join(dir, label); await mkdir(folder, { mode: 0o700 })
-      const fake = drops ? '#!/bin/sh\ncat >/dev/null\n' :
+      const changes = { delete: 'rm "$0"', change: 'printf "\\n# changed\\n" >> "$0"',
+        'delete-plan': 'rm "$(dirname "$0")/handoff-plan.json"',
+        'change-plan': 'printf changed > "$(dirname "$0")/handoff-plan.json"' }
+      const change = changes[mutateAfterWrite]
+      const readChange = mutateDuringRead === 'helper' ? 'printf "\\n# changed\\n" >> "$0"' :
+        'printf changed > "$(dirname "$0")/handoff-plan.json"'
+      const fake = drops ? '#!/bin/sh\ncat >/dev/null\n' : mutateDuringRead ?
+        `#!/bin/sh\nif [ "$1" = write ]; then cat > "$0.$2.$3.$5"; else cat "$0.$2.$3.$5"; ${readChange}; fi\n` : mutateAfterWrite ?
+        `#!/bin/sh\nif [ "$1" = write ]; then cat > "$0.$2.$3.$5"; ${change}; else touch "$0.read-dispatched"; cat "$0.$2.$3.$5"; fi\n` :
         '#!/bin/sh\nif [ "$1" = write ]; then cat > "$0.$2.$3.$5"; else cat "$0.$2.$3.$5"; fi\n'
       await writeFile(path.join(folder, 'keychain-helper'), fake, { mode: 0o700 })
       const scope = { caseId: `SYNTHETIC-${label}`, accountId: (label === 'A' ? '1' : '2').repeat(32),
@@ -120,6 +128,67 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       assert.equal((await fetch(record.url, { method: 'POST', headers: { origin }, body })).status, record.role === 'parent' ? 200 : 400)
     }
     assert.equal(await duplicateClosed, 1)
+
+    for (const stage of ['before-write', 'missing-before-write', 'before-read', 'missing-before-read',
+      'plan-before-write', 'missing-plan-before-write', 'plan-before-read', 'missing-plan-before-read']) {
+      const beforeWrite = stage.endsWith('before-write'), missing = stage.startsWith('missing')
+      const isPlan = stage.includes('plan-')
+      const afterMutation = beforeWrite ? '' : `${missing ? 'delete' : 'change'}${isPlan ? '-plan' : ''}`
+      const p = await packet(`HELPER-${stage}`, false, 60000, afterMutation)
+      const child = run(p), closed = new Promise(resolve => child.once('close', resolve)), outcomes = []
+      for await (const line of createInterface({ input: child.stdout })) {
+        const record = JSON.parse(line)
+        if (!record.url) { outcomes.push(record.status); continue }
+        assert.equal(record.role, 'parent')
+        if (beforeWrite) {
+          const target = path.join(p.folder, isPlan ? 'handoff-plan.json' : 'keychain-helper')
+          if (missing) await rm(target)
+          else await writeFile(target, isPlan ? 'changed' : '#!/bin/sh\ntouch "$0.write-dispatched"\nexit 1\n', { mode: 0o700 })
+        }
+        const body = new URLSearchParams({ accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) })
+        assert.equal((await fetch(record.url, { method: 'POST', headers: { origin: new URL(record.url).origin }, body })).status, 400)
+      }
+      assert.equal(await closed, 1)
+      assert.deepEqual(outcomes, [beforeWrite ? 'BLOCK' : 'UNKNOWN'])
+      const entries = await readdir(p.folder)
+      assert(!entries.includes('keychain-helper.write-dispatched'))
+      assert(!entries.includes('keychain-helper.read-dispatched'))
+      assert.equal(entries.filter(name => name.startsWith('keychain-helper.') && !name.endsWith('-dispatched')).length,
+        beforeWrite ? 0 : 1)
+      const receipt = JSON.parse(await readFile(path.join(p.folder, 'handoff-attempt-01', 'parent.json')))
+      assert.equal(receipt.status, beforeWrite ? 'BLOCK' : 'UNKNOWN')
+    }
+
+    const swap = await packet('PACKET-SWAP'), replacementPacket = path.join(dir, 'SWAP-COPY')
+    const originalPacket = path.join(dir, 'SWAP-ORIGINAL')
+    await cp(swap.folder, replacementPacket, { recursive: true })
+    const swapChild = run(swap), swapClosed = new Promise(resolve => swapChild.once('close', resolve)), swapOutcomes = []
+    for await (const line of createInterface({ input: swapChild.stdout })) {
+      const record = JSON.parse(line)
+      if (!record.url) { swapOutcomes.push(record.status); continue }
+      await rename(swap.folder, originalPacket); await rename(replacementPacket, swap.folder)
+      const body = new URLSearchParams({ accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) })
+      assert.equal((await fetch(record.url, { method: 'POST', headers: { origin: new URL(record.url).origin }, body })).status, 400)
+    }
+    assert.equal(await swapClosed, 1)
+    assert.deepEqual(swapOutcomes, ['BLOCK'])
+    assert.equal((await readdir(swap.folder)).filter(name => name.startsWith('keychain-helper.')).length, 0)
+    assert.equal((await readdir(originalPacket)).filter(name => name.startsWith('keychain-helper.')).length, 0)
+
+    for (const changed of ['helper', 'plan']) {
+      const p = await packet(`DURING-READ-${changed}`, false, 60000, '', changed)
+      const child = run(p), closed = new Promise(resolve => child.once('close', resolve)), outcomes = []
+      for await (const line of createInterface({ input: child.stdout })) {
+        const record = JSON.parse(line)
+        if (!record.url) { outcomes.push(record.status); continue }
+        assert.equal(record.role, 'parent')
+        const body = new URLSearchParams({ accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) })
+        assert.equal((await fetch(record.url, { method: 'POST', headers: { origin: new URL(record.url).origin }, body })).status, 400)
+      }
+      assert.equal(await closed, 1)
+      assert.deepEqual(outcomes, ['UNKNOWN'])
+      assert.equal(JSON.parse(await readFile(path.join(p.folder, 'handoff-attempt-01', 'parent.json'))).status, 'UNKNOWN')
+    }
 
     for (const scenario of ['revoke-open', 'revoke-between', 'modified', 'deleted']) {
       const p = await packet(`APPROVAL-${scenario}`), child = run(p), closed = new Promise(resolve => child.once('close', resolve))
