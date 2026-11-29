@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import CryptoKit
 
 // Only the approved case and account are passed as arguments; secret bytes use stdin/stdout.
 guard CommandLine.arguments.count == 6 else { exit(1) }
@@ -34,6 +35,25 @@ guard raw.count <= 512, let value = try? JSONSerialization.jsonObject(with: raw)
       let access = value["accessKeyId"], let secret = value["secretAccessKey"],
       access.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
       secret.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { exit(1) }
+// Reserve each credential identity for exactly one scope and role in this Keychain.
+let accessDigest = SHA256.hash(data: Data(access.utf8)).map { String(format: "%02x", $0) }.joined()
+let markerService = "li-family-web:r2-identity:" + accessDigest
+let markerAccount = "scope-binding"
+let binding = Data((scopeFingerprint + ":" + role).utf8)
+let markerAttributes: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+    kSecAttrService as String: markerService, kSecAttrAccount as String: markerAccount,
+    kSecAttrGeneric as String: binding, kSecValueData as String: Data([0]), kSecUseKeychain as String: keychain]
+let markerResult = SecItemAdd(markerAttributes as CFDictionary, nil)
+if markerResult == errSecDuplicateItem {
+    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: markerService, kSecAttrAccount as String: markerAccount,
+        kSecMatchSearchList as String: [keychain], kSecReturnAttributes as String: true,
+        kSecMatchLimit as String: kSecMatchLimitOne]
+    var result: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+          let attrs = result as? [String: Any], let existing = attrs[kSecAttrGeneric as String] as? Data,
+          existing == binding else { exit(1) }
+} else if markerResult != errSecSuccess { exit(1) }
 var item: SecKeychainItem?
 let found = SecKeychainFindGenericPassword(keychain, UInt32(service.utf8.count), service,
     UInt32(account.utf8.count), account, nil, nil, &item)

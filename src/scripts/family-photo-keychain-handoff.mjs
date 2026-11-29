@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +9,7 @@ const scripts = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 const pattern = /^[a-f0-9]{64}$/
 const [mode, packetPath, expectedPlan, expectedApproval, ...extra] = process.argv.slice(2)
+let possiblePartial = false
 try {
   assert(extra.length === 0 && path.isAbsolute(packetPath ?? '') && pattern.test(expectedPlan ?? ''))
   assert(mode === '--inspect' && expectedApproval === undefined || mode === '--serve' && pattern.test(expectedApproval ?? ''))
@@ -18,12 +19,20 @@ try {
   const bytes = await readFile(path.join(root, 'handoff-plan.json'))
   assert.equal(sha(bytes), expectedPlan)
   const plan = JSON.parse(bytes)
+  assert.equal(plan.packetPath, root, 'BLOCK: copied or moved packet')
+  const identity = await lstat(root, { bigint: true })
+  assert.deepEqual(plan.packetIdentity, { device: identity.dev.toString(), inode: identity.ino.toString() },
+    'BLOCK: packet directory replaced')
   assert.deepEqual(plan.roles, ['parent', 'reader'])
   assert.deepEqual(plan.permissions, ['Object Read & Write', 'Object Read only'])
   assert.equal(plan.maxLifetimeHours, 24)
   assert.equal(plan.maxHandoffMinutes, 30)
   assert.equal(plan.s3Requests, 0)
+  assert(pattern.test(plan.compilerSha256 ?? ''))
+  assert(typeof plan.compilerPath === 'string' && path.isAbsolute(plan.compilerPath) &&
+    (plan.compilerPath.startsWith('/Library/Developer/') || plan.compilerPath.startsWith('/Applications/')))
   const sources = { 'family-photo-keychain-handoff.mjs': path.join(scripts, 'family-photo-keychain-handoff.mjs'),
+    'family-photo-keychain-plan.mjs': path.join(scripts, 'family-photo-keychain-plan.mjs'),
     'family-photo-keychain-form.mjs': path.join(scripts, 'family-photo-keychain-form.mjs'),
     'family-photo-keychain-scope.mjs': path.join(scripts, 'family-photo-keychain-scope.mjs'),
     'travel-memory-family-photo-keychain.swift': path.join(scripts, 'travel-memory-family-photo-keychain.swift'),
@@ -49,13 +58,18 @@ try {
     authorize()
     const attempt = path.join(root, 'handoff-attempt-01')
     await mkdir(attempt, { mode: 0o700 })
+    let parentDigest
     for (const role of plan.roles) {
       authorize()
-      let saved = false
+      let saved = false, writeStarted = false, savedIdentityDigest
       const { server, route } = makeHandoff({ timeoutMs: Math.max(1, stop - Date.now()), async save(value) {
         authorize()
+        const identity = sha(value.accessKeyId)
+        if (role === 'reader') assert.notEqual(identity, parentDigest, 'BLOCK: credentials must differ')
         const input = Buffer.from(JSON.stringify(value))
         try {
+          writeStarted = true
+          possiblePartial = true
           const child = spawn(path.join(root, 'keychain-helper'), ['write', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
             { env: {}, stdio: ['pipe', 'ignore', 'ignore'] })
           const timer = setTimeout(() => child.kill('SIGTERM'), Math.min(120000, Math.max(1, stop - Date.now())))
@@ -65,6 +79,25 @@ try {
             const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
             assert.equal(code, 0, 'BLOCK: Keychain handoff')
             authorize()
+            const output = await new Promise((resolve, reject) => {
+              const reader = execFile(path.join(root, 'keychain-helper'),
+                ['read', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
+                { env: {}, encoding: 'buffer', maxBuffer: 1024, timeout: Math.min(120000, Math.max(1, stop - Date.now())) },
+                (error, stdout) => {
+                  if (error) { stdout?.fill(0); reject(error) } else resolve(stdout)
+                })
+              reader.stdin.on('error', () => {})
+              reader.stdin.end()
+            })
+            try {
+              const restored = JSON.parse(output)
+              assert.deepEqual(Object.keys(restored).sort(), ['accessKeyId', 'secretAccessKey'])
+              assert.equal(sha(restored.accessKeyId), identity)
+              assert.equal(sha(restored.secretAccessKey), sha(value.secretAccessKey))
+            } finally { output.fill(0) }
+            authorize()
+            if (role === 'parent') parentDigest = identity
+            savedIdentityDigest = identity
             saved = true
           } finally { clearTimeout(timer) }
         } finally { input.fill(0) }
@@ -72,12 +105,14 @@ try {
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
       console.log(JSON.stringify({ role, url: `http://127.0.0.1:${server.address().port}${route}` }))
       await new Promise(resolve => server.once('close', resolve))
-      await writeFile(path.join(attempt, `${role}.json`), JSON.stringify({ status: saved ? 'PASS_LOCAL_HANDOFF' : 'BLOCK', role }) + '\n', { flag: 'wx', mode: 0o600 })
+      await writeFile(path.join(attempt, `${role}.json`), JSON.stringify({ status: saved ? 'PASS_LOCAL_HANDOFF' : writeStarted ? 'UNKNOWN' : 'BLOCK',
+        role, planSha256: expectedPlan, scopeFingerprint, ...(saved ? { accessKeyIdSha256: savedIdentityDigest } : {}),
+        providerStatus: 'UNKNOWN' }) + '\n', { flag: 'wx', mode: 0o600 })
       assert(saved, 'BLOCK: handoff incomplete')
     }
     console.log(JSON.stringify({ status: 'PASS_LOCAL_HANDOFF', productionS3Requests: 0 }))
   }
 } catch {
-  console.log(JSON.stringify({ status: 'BLOCK', code: 'LOCAL_HANDOFF_NOT_COMPLETED', productionS3Requests: 0 }))
+  console.log(JSON.stringify({ status: possiblePartial ? 'UNKNOWN' : 'BLOCK', code: 'LOCAL_HANDOFF_NOT_COMPLETED', productionS3Requests: 0 }))
   process.exitCode = 1
 }
