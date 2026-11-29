@@ -47,27 +47,31 @@ try {
     console.log(JSON.stringify({ status: 'PASS_OFFLINE', planSha256: expectedPlan }))
   } else {
     const { makeHandoff } = await import('./family-photo-keychain-form.mjs')
-    const approvalBytes = await readFile(path.join(root, 'handoff-approval.json'))
-    assert.equal(sha(approvalBytes), expectedApproval)
-    const approval = JSON.parse(approvalBytes)
-    assert(approval.action === 'r2-credential-handoff' && approval.planSha256 === expectedPlan &&
-      approval.revoked === false && approval.maxAttempts === 1 && approval.decision?.includes(expectedPlan))
-    const start = Date.parse(approval.validFrom), stop = Date.parse(approval.validUntil)
-    const authorize = () => assert(Number.isFinite(start) && Number.isFinite(stop) && start <= Date.now() &&
-      stop - start <= 1800000 && Date.now() < stop, 'BLOCK: authorization expired')
-    authorize()
+    const authorize = async () => {
+      const approvalBytes = await readFile(path.join(root, 'handoff-approval.json'))
+      assert.equal(sha(approvalBytes), expectedApproval, 'BLOCK: approval changed')
+      const approval = JSON.parse(approvalBytes)
+      assert(approval.action === 'r2-credential-handoff' && approval.planSha256 === expectedPlan &&
+        approval.revoked === false && approval.maxAttempts === 1 && approval.decision?.includes(expectedPlan))
+      const start = Date.parse(approval.validFrom), stop = Date.parse(approval.validUntil)
+      assert(Number.isFinite(start) && Number.isFinite(stop) && start <= Date.now() &&
+        stop - start <= 1800000 && Date.now() < stop, 'BLOCK: authorization expired')
+      return { stop }
+    }
+    const { stop } = await authorize()
     const attempt = path.join(root, 'handoff-attempt-01')
     await mkdir(attempt, { mode: 0o700 })
     let parentDigest
     for (const role of plan.roles) {
-      authorize()
+      await authorize()
       let saved = false, writeStarted = false, savedIdentityDigest
       const { server, route } = makeHandoff({ timeoutMs: Math.max(1, stop - Date.now()), async save(value) {
-        authorize()
+        await authorize()
         const identity = sha(value.accessKeyId)
         if (role === 'reader') assert.notEqual(identity, parentDigest, 'BLOCK: credentials must differ')
         const input = Buffer.from(JSON.stringify(value))
         try {
+          await authorize()
           writeStarted = true
           possiblePartial = true
           const child = spawn(path.join(root, 'keychain-helper'), ['write', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
@@ -78,7 +82,7 @@ try {
             child.stdin.end(input)
             const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
             assert.equal(code, 0, 'BLOCK: Keychain handoff')
-            authorize()
+            await authorize()
             const output = await new Promise((resolve, reject) => {
               const reader = execFile(path.join(root, 'keychain-helper'),
                 ['read', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
@@ -95,7 +99,7 @@ try {
               assert.equal(sha(restored.accessKeyId), identity)
               assert.equal(sha(restored.secretAccessKey), sha(value.secretAccessKey))
             } finally { output.fill(0) }
-            authorize()
+            await authorize()
             if (role === 'parent') parentDigest = identity
             savedIdentityDigest = identity
             saved = true
@@ -110,6 +114,7 @@ try {
         providerStatus: 'UNKNOWN' }) + '\n', { flag: 'wx', mode: 0o600 })
       assert(saved, 'BLOCK: handoff incomplete')
     }
+    await authorize()
     console.log(JSON.stringify({ status: 'PASS_LOCAL_HANDOFF', productionS3Requests: 0 }))
   }
 } catch {

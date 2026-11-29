@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { cp, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
@@ -35,7 +35,7 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
     const names = ['family-photo-keychain-handoff.mjs', 'family-photo-keychain-plan.mjs', 'family-photo-keychain-form.mjs',
       'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift']
     for (const name of names) await cp(path.join(here, name), path.join(scripts, name))
-    async function packet(label, drops = false) {
+    async function packet(label, drops = false, lifetimeMs = 60000) {
       const folder = path.join(dir, label); await mkdir(folder, { mode: 0o700 })
       const fake = drops ? '#!/bin/sh\ncat >/dev/null\n' :
         '#!/bin/sh\nif [ "$1" = write ]; then cat > "$0.$2.$3.$5"; else cat "$0.$2.$3.$5"; fi\n'
@@ -51,7 +51,7 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
         s3Requests: 0, compilerPath: '/Library/Developer/fixture/swiftc', compilerSha256: 'f'.repeat(64), files }))
       const planSha = hash(plan); await writeFile(path.join(folder, 'handoff-plan.json'), plan)
       const approval = Buffer.from(JSON.stringify({ action: 'r2-credential-handoff', planSha256: planSha, decision: `fixture ${planSha}`,
-        revoked: false, maxAttempts: 1, validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 60000).toISOString() }))
+        revoked: false, maxAttempts: 1, validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + lifetimeMs).toISOString() }))
       await writeFile(path.join(folder, 'handoff-approval.json'), approval)
       return { folder, plan, planSha, approval }
     }
@@ -120,5 +120,59 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       assert.equal((await fetch(record.url, { method: 'POST', headers: { origin }, body })).status, record.role === 'parent' ? 200 : 400)
     }
     assert.equal(await duplicateClosed, 1)
+
+    for (const scenario of ['revoke-open', 'revoke-between', 'modified', 'deleted']) {
+      const p = await packet(`APPROVAL-${scenario}`), child = run(p), closed = new Promise(resolve => child.once('close', resolve))
+      const outcomes = []
+      for await (const line of createInterface({ input: child.stdout })) {
+        const record = JSON.parse(line)
+        if (!record.url) { outcomes.push(record.status); continue }
+        const isChangePoint = scenario !== 'revoke-between' || record.role === 'reader'
+        if (isChangePoint) {
+          const file = path.join(p.folder, 'handoff-approval.json')
+          if (scenario === 'deleted') await rm(file)
+          else {
+            const changedApproval = JSON.parse(p.approval)
+            if (scenario === 'modified') changedApproval.decision += ' modified'
+            else changedApproval.revoked = true
+            await writeFile(file, JSON.stringify(changedApproval))
+          }
+        }
+        const origin = new URL(record.url).origin
+        const body = new URLSearchParams({ accessKeyId: (record.role === 'parent' ? 'a' : 'c').repeat(32),
+          secretAccessKey: (record.role === 'parent' ? 'b' : 'd').repeat(64) })
+        assert.equal((await fetch(record.url, { method: 'POST', headers: { origin }, body })).status,
+          isChangePoint ? 400 : 200)
+      }
+      assert.equal(await closed, 1)
+      assert(!outcomes.includes('PASS_LOCAL_HANDOFF'))
+      assert.equal(outcomes.at(-1), scenario === 'revoke-between' ? 'UNKNOWN' : 'BLOCK')
+      const written = (await readdir(p.folder)).filter(name => name.startsWith('keychain-helper.'))
+      assert.equal(written.length, scenario === 'revoke-between' ? 1 : 0)
+    }
+    const expired = await packet('EXPIRED', false, 1200), expiring = run(expired)
+    const expiryClosed = new Promise(resolve => expiring.once('close', resolve))
+    const expiryOutcomes = []
+    for await (const line of createInterface({ input: expiring.stdout })) {
+      const record = JSON.parse(line); if (!record.url) expiryOutcomes.push(record.status)
+    }
+    assert.equal(await expiryClosed, 1)
+    assert.deepEqual(expiryOutcomes, ['BLOCK'])
+    assert.equal((await readdir(expired.folder)).filter(name => name.startsWith('keychain-helper.')).length, 0)
+
+    const partial = await packet('PARTIAL-EXPIRED', false, 3500), partialChild = run(partial)
+    const partialClosed = new Promise(resolve => partialChild.once('close', resolve)), partialOutcomes = [], partialRoles = []
+    for await (const line of createInterface({ input: partialChild.stdout })) {
+      const record = JSON.parse(line)
+      if (!record.url) { partialOutcomes.push(record.status); continue }
+      partialRoles.push(record.role)
+      if (record.role !== 'parent') continue
+      const body = new URLSearchParams({ accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) })
+      assert.equal((await fetch(record.url, { method: 'POST', headers: { origin: new URL(record.url).origin }, body })).status, 200)
+    }
+    assert.equal(await partialClosed, 1)
+    assert.deepEqual(partialRoles, ['parent', 'reader'])
+    assert.deepEqual(partialOutcomes, ['UNKNOWN'])
+    assert.equal((await readdir(partial.folder)).filter(name => name.startsWith('keychain-helper.')).length, 1)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
