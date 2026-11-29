@@ -17,12 +17,14 @@ test('isolated Keychain keeps credentials from two synthetic cases separate', { 
     command('/usr/bin/swiftc', ['-suppress-warnings', '-D', 'HANDOFF_FIXTURE', '-module-cache-path', path.join(base, 'cache'), source, '-o', binary])
     command('/usr/bin/security', ['create-keychain', '-p', 'fixture-only', keychain]); created = true
     command('/usr/bin/security', ['unlock-keychain', '-p', 'fixture-only', keychain])
-    const invoke = (mode, role, caseId, input) => spawnSync(binary, [mode, role, caseId, 'fixture-user'], {
+    const invoke = (mode, role, caseId, input, scope = (caseId === 'SYNTHETIC-A' ? '1' : '2').repeat(64)) =>
+      spawnSync(binary, [mode, role, caseId, 'fixture-user', scope], {
       input, env: { TA_MEM_FIXTURE_KEYCHAIN: keychain }, stdio: ['pipe', 'pipe', 'ignore'], timeout: 10000,
     })
     const value = char => JSON.stringify({ accessKeyId: char.repeat(32), secretAccessKey: char.repeat(64) })
     assert.equal(invoke('write', 'parent', 'SYNTHETIC-A', value('a')).status, 0)
     assert.equal(invoke('read', 'parent', 'SYNTHETIC-B').status, 1)
+    assert.equal(invoke('read', 'parent', 'SYNTHETIC-A', undefined, '3'.repeat(64)).status, 1)
     assert.equal(invoke('write', 'parent', 'SYNTHETIC-B', value('b')).status, 0)
     assert.equal(invoke('write', 'reader', 'SYNTHETIC-B', value('c')).status, 0)
     for (const [caseId, role, char] of [['SYNTHETIC-A', 'parent', 'a'], ['SYNTHETIC-B', 'parent', 'b'], ['SYNTHETIC-B', 'reader', 'c']]) {

@@ -7,6 +7,7 @@ import test from 'node:test'
 
 import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from './travel-memory-family-photo-preservation.mjs'
 import { readFamilyPhotoKeychain } from './travel-memory-family-photo-production-context.mjs'
+import { handoffScopeFingerprint } from './family-photo-keychain-scope.mjs'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
 
@@ -37,12 +38,14 @@ test('R2 reads require the exact bound helper and never fall back to security', 
   const value = { accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) }
   let calls = 0
   const scope = { caseId: 'SYNTHETIC-A', accountId: '1'.repeat(32), bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
+  assert.notEqual(handoffScopeFingerprint(scope), handoffScopeFingerprint({ ...scope, bucket: 'fixture-b-bucket' }))
+  assert.notEqual(handoffScopeFingerprint(scope), handoffScopeFingerprint({ ...scope, accountId: '2'.repeat(32) }))
   const options = { kind: 'reader', caseId: scope.caseId, account: scope.keychainAccount, digest: hash(value.accessKeyId),
     signal: new AbortController().signal, helper: { path: file, sha256: hash('fixture helper'), scope }, expectedScope: scope,
     async read(command, args) {
       calls++
       assert.equal(command, file)
-      assert.deepEqual(args, ['read', 'reader', scope.caseId, scope.keychainAccount])
+      assert.deepEqual(args, ['read', 'reader', scope.caseId, scope.keychainAccount, handoffScopeFingerprint(scope)])
       return { stdout: Buffer.from(JSON.stringify(value)) }
     } }
   assert.deepEqual(await readFamilyPhotoKeychain(options), value)

@@ -2,13 +2,15 @@ import Foundation
 import Security
 
 // Only the approved case and account are passed as arguments; secret bytes use stdin/stdout.
-guard CommandLine.arguments.count == 5 else { exit(1) }
+guard CommandLine.arguments.count == 6 else { exit(1) }
 let mode = CommandLine.arguments[1], role = CommandLine.arguments[2]
 let caseId = CommandLine.arguments[3], account = CommandLine.arguments[4]
+let scopeFingerprint = CommandLine.arguments[5]
 guard ["read", "write"].contains(mode), ["parent", "reader"].contains(role),
       caseId.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$", options: .regularExpression) != nil,
-      account.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", options: .regularExpression) != nil else { exit(1) }
-let service = caseId + ":private-r2-writer-" + (role == "reader" ? "readback" : "parent")
+      account.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", options: .regularExpression) != nil,
+      scopeFingerprint.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { exit(1) }
+let service = caseId + ":private-r2-writer-" + (role == "reader" ? "readback" : "parent") + ":" + scopeFingerprint
 #if HANDOFF_FIXTURE
 guard let location = ProcessInfo.processInfo.environment["TA_MEM_FIXTURE_KEYCHAIN"],
       location.hasPrefix("/private/tmp/ta-mem-r2-handoff-prep/") else { exit(1) }

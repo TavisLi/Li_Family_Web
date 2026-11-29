@@ -10,7 +10,7 @@ import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from '.
 import { observeFamilyPhotoAbsence } from './travel-memory-family-photo-production-adapter.mjs'
 import { buildFamilyPhotoCreateReview, familyPhotoObservationBinding } from './travel-memory-family-photo-reconcile.mjs'
 import { familyPhotoWriterBatches, signFamilyPhotoWriter } from './travel-memory-family-photo-writer.mjs'
-import { validateHandoffScope } from './family-photo-keychain-scope.mjs'
+import { handoffScopeFingerprint, validateHandoffScope } from './family-photo-keychain-scope.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const exec = promisify(execFile)
@@ -31,7 +31,7 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
       assert.equal(sha(await readFile(helper.path)), helper.sha256, 'BLOCK: Keychain helper drift')
     }
     const command = r2 ? helper.path : '/usr/bin/security'
-    const args = r2 ? ['read', kind, caseId, account] :
+    const args = r2 ? ['read', kind, caseId, account, handoffScopeFingerprint(helper.scope)] :
       ['find-generic-password', '-a', account, '-s', caseId + ':' + keychainServices[kind], '-w']
     const result = await read(command, args,
       { encoding: 'buffer', timeout: 120000, maxBuffer: 8192, signal })

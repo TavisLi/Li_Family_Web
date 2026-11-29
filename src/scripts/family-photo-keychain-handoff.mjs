@@ -31,8 +31,9 @@ try {
   for (const [name, file] of Object.entries(sources)) {
     assert(pattern.test(plan.files[name] ?? '') && sha(await readFile(file)) === plan.files[name])
   }
-  const { validateHandoffScope } = await import('./family-photo-keychain-scope.mjs')
+  const { validateHandoffScope, handoffScopeFingerprint } = await import('./family-photo-keychain-scope.mjs')
   const scope = validateHandoffScope(plan.scope)
+  const scopeFingerprint = handoffScopeFingerprint(scope)
   if (mode === '--inspect') {
     console.log(JSON.stringify({ status: 'PASS_OFFLINE', planSha256: expectedPlan }))
   } else {
@@ -55,7 +56,7 @@ try {
         authorize()
         const input = Buffer.from(JSON.stringify(value))
         try {
-          const child = spawn(path.join(root, 'keychain-helper'), ['write', role, scope.caseId, scope.keychainAccount],
+          const child = spawn(path.join(root, 'keychain-helper'), ['write', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
             { env: {}, stdio: ['pipe', 'ignore', 'ignore'] })
           const timer = setTimeout(() => child.kill('SIGTERM'), Math.min(120000, Math.max(1, stop - Date.now())))
           try {
