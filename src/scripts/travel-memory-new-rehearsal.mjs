@@ -11,7 +11,7 @@ import { postgresAdapter } from '@payloadcms/db-postgres'
 import { getPayload } from 'payload'
 import { scanTravelMedia } from './travel-memory-media-intake.ts'
 import { parseMemorySourceV2 } from './travel-memory-source-v2.ts'
-import { applyReviewedNewMemory, previewNewMemory, readNewMemorySnapshot, verifyNewMemory } from './travel-memory-new-review.mjs'
+import { applyReviewedNewMemory, previewNewMemory, readNewMemorySnapshot, reconcileNewMemoryRecovery, verifyNewMemory } from './travel-memory-new-review.mjs'
 
 const socket = await realpath(process.argv[2])
 assert.match(socket, /^\/private\/tmp\/memory-rehearsal\.[A-Za-z0-9]+$/)
@@ -119,6 +119,10 @@ try {
   const apply = (inputs, accepted) => applyReviewedNewMemory(payload, inputs, accepted, 'synthetic-memory.md')
   await assert.rejects(apply(staleInput, stalePreview), /reviewed new Memory inventory/)
   assert.deepEqual(await snapshot(), before)
+  const afterRollback = JSON.parse(JSON.stringify(await readNewMemorySnapshot(payload, source, registry, 'fixture')))
+  const reconcile = (current, expectedMemoryId) =>
+    reconcileNewMemoryRecovery({ preview, beforeBytes: input.inventoryBytes, current, expectedMemoryId })
+  assert.deepEqual(reconcile(afterRollback), { status: 'NO_EFFECT_OBSERVED' })
   const result = await apply(input, preview)
   independent = await getPayload({key:'independent-readback',config:fixtureConfig(false)})
   assert.notEqual(independent.db.pool, payload.db.pool)
@@ -126,6 +130,8 @@ try {
   assert.equal(readback.ownerCount, 1)
   assert.ok(readback.versionCount > 0)
   const accepted=verifyNewMemory(preview,readback,result.memoryId)
+  assert.deepEqual(reconcile(readback), { status: 'UNKNOWN' })
+  assert.deepEqual(reconcile(readback, result.memoryId), { status: 'COMMITTED_VERIFIED', memoryId: result.memoryId })
   const anonMemory = await independent.findByID({collection:'travel-memories',id:result.memoryId,
     overrideAccess:false,disableErrors:true})
   const anonMedia = await independent.findByID({collection:'media',id:photoDoc.id,overrideAccess:false,disableErrors:true})
@@ -152,6 +158,7 @@ try {
   const tampered=structuredClone(readback)
   tampered.inventory.days[0].moments[0].placements[0].caption='wrong'
   assert.throws(()=>verifyNewMemory(preview,tampered,result.memoryId))
+  assert.deepEqual(reconcile(tampered, result.memoryId), { status: 'UNKNOWN' })
   const tamperedFile = path.join(socket, 'tampered-readback.json')
   await writeFile(tamperedFile, JSON.stringify(tampered), { flag: 'wx', mode: 0o600 })
   assert.throws(() => runCli('verify', previewFile, tamperedFile, String(result.memoryId)), error => {
@@ -162,5 +169,5 @@ try {
   })
   console.log(JSON.stringify({accepted,photos:preview.photos.length,protectedTables:tables.length,
     existingRows:[...before.values()].reduce((n,rows)=>n+rows.length,0),reviewDrift:'ROLLBACK_ZERO_CHANGE',
-    unknownLocator:'BLOCK_ZERO_CHANGE',incorrectReadback:'BLOCK',privateMediaBoundary:'PASS',unsafeMediaLocator:'BLOCK'}))
+    recovery:'ABSENT_COMMITTED_UNKNOWN_VERIFIED',unknownLocator:'BLOCK_ZERO_CHANGE',incorrectReadback:'BLOCK',privateMediaBoundary:'PASS',unsafeMediaLocator:'BLOCK'}))
 } finally { await reader.end(); await independent?.destroy(); await payload.destroy() }

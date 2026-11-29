@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { capturePhotoCreateBeforeImage } from './travel-memory-family-photo-before-image.mjs'
 import { readFamilyMediaSnapshot } from './travel-memory-family-media-read.mjs'
 import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from './travel-memory-family-photo-preservation.mjs'
 import { observeFamilyPhotoAbsence } from './travel-memory-family-photo-production-adapter.mjs'
@@ -57,7 +58,7 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
 // The sealed entry binds the CA/pg factory, scope and handoff receipts before calling this.
 export async function bindFamilyPhotoProductionContext({
   planPath, review, prepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, loadOriginal,
-  signal, guard, endMs, saveEvidence, keychainHelper,
+  signal, guard, endMs, saveEvidence, keychainHelper, expectedProtectedState,
 }) {
   const { plan } = review
   const scope = { environment: 'production', slug: plan.slug, locale: plan.locale, bucket: plan.bucket,
@@ -106,13 +107,17 @@ export async function bindFamilyPhotoProductionContext({
     planPath, registry, loadOriginal, writer, reader, readerCredentials,
     async observeCurrent() {
       assert(!before, 'BLOCK: repeated baseline observation')
-      const objectSnapshot = await observeFamilyPhotoAbsence({ prepared, binding, credentials: readerCredentials, guard, signal })
-      before = await capture([])
-      await saveEvidence('before.json', { media: before, objects: objectSnapshot })
+      const image = await capturePhotoCreateBeforeImage({ prepared, registry, scope }, {
+        observeObjects: () => observeFamilyPhotoAbsence({ prepared, binding, credentials: readerCredentials, guard, signal }),
+        observeMedia: () => capture([]),
+        saveObservation: observation => saveEvidence('before.json', observation),
+      })
+      before = image.media
+      assert.deepEqual(before.protectedState, expectedProtectedState, 'BLOCK: protected before-image drift')
       return buildFamilyPhotoCreateReview({ prepared, registry, scope, sourceMarkdown, sourceSha256: plan.evidence.sourceSha256,
         current: { status: 'PASS', rollback: before.rollback, target: plan.target, slug: plan.slug, locale: plan.locale,
           ownerCount: 0, versionCount: 0, originPlanId: originId, originPlanSlug, receiptSha256: sha(JSON.stringify(before)) },
-        mediaSnapshot: before, objectSnapshot })
+        mediaSnapshot: before, objectSnapshot: image.objects })
     },
     async issueWriter(batch) {
       assert(before && !issued.has(batch.assetId))
