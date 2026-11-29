@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 export function validateHandoffScope(scope) {
   assert(scope && typeof scope === 'object' && !Array.isArray(scope))
   assert.deepEqual(Object.keys(scope).sort(), ['accountId', 'bucket', 'caseId', 'keychainAccount'])
+  assert(Object.values(scope).every(value => typeof value === 'string'))
   assert(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(scope.caseId))
   assert(/^[a-f0-9]{32}$/.test(scope.accountId))
   assert(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(scope.bucket) && !scope.bucket.includes('..'))

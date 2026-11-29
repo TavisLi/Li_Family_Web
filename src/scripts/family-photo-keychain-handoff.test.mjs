@@ -6,9 +6,15 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { validateHandoffScope } from './family-photo-keychain-scope.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const hash = value => createHash('sha256').update(value).digest('hex')
+test('scope rejects malformed identifiers and unexpected fields', () => {
+  const valid = { caseId: 'SYNTHETIC-A', accountId: '1'.repeat(32), bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
+  for (const invalid of [{ ...valid, caseId: 123 }, { ...valid, bucket: 'bad..bucket' },
+    { ...valid, accountId: 'invalid' }, { ...valid, extra: true }]) assert.throws(() => validateHandoffScope(invalid))
+})
 test('two cases use one handoff while rejecting crossed scope and approval', { timeout: 15000 }, async () => {
   const dir = `/tmp/family-photo-fixture-${randomBytes(8).toString('hex')}`, scripts = path.join(dir, 'scripts')
   await mkdir(scripts, { recursive: true, mode: 0o700 })
