@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { verifyNewMemory } from './travel-memory-new-review.mjs'
+import { reconcileNewMemoryRecovery, verifyNewMemory } from './travel-memory-new-review.mjs'
 
 function fixture() {
   const scope = { slug: 'fixture-memory', environment: 'fixture', locale: 'zh-TW' }
@@ -40,4 +41,20 @@ test('readback rejects extra placements and differences across locale views', ()
   const foreignDay = structuredClone(snapshot)
   foreignDay.inventory.allLocales.days[0]!.memory = 9
   assert.throws(() => verifyNewMemory(preview, foreignDay, 7))
+})
+
+
+test('draft recovery distinguishes the approved baseline from a verified commit and ambiguous effects', () => {
+  const { preview, snapshot } = fixture()
+  const { slug, environment, locale } = snapshot
+  const before = { slug, environment, locale, ownerCount: 0, versionCount: 0,
+    inventory: { memory: null, days: [], allLocales: { memory: null, days: [], media: preview.preservedMedia } } }
+  const beforeBytes = Buffer.from(JSON.stringify(before))
+  const input = { preview: { ...preview, inventorySha256: createHash('sha256').update(beforeBytes).digest('hex') }, beforeBytes }
+  assert.deepEqual(reconcileNewMemoryRecovery({ ...input, current: before, expectedMemoryId: undefined }), { status: 'NO_EFFECT_OBSERVED' })
+  assert.deepEqual(reconcileNewMemoryRecovery({ ...input, current: snapshot, expectedMemoryId: undefined }), { status: 'UNKNOWN' })
+  assert.deepEqual(reconcileNewMemoryRecovery({ ...input, current: snapshot, expectedMemoryId: 7 }), { status: 'COMMITTED_VERIFIED', memoryId: 7 })
+  assert.deepEqual(reconcileNewMemoryRecovery({ ...input, current: snapshot, expectedMemoryId: 8 }), { status: 'UNKNOWN' })
+  assert.throws(() => reconcileNewMemoryRecovery({ ...input, beforeBytes: Buffer.from('{}'), current: snapshot,
+    expectedMemoryId: 7 }), /before-image drift/)
 })

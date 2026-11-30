@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 
 import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from './travel-memory-family-photo-preservation.mjs'
 import { readFamilyPhotoKeychain } from './travel-memory-family-photo-production-context.mjs'
+import { handoffScopeFingerprint } from './family-photo-keychain-scope.mjs'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
 
 test('Keychain handoff is fixed to the role service, checks the digest and clears the read buffer', async () => {
   const session = 'synthetic.header.value'
   const stdout = Buffer.from(JSON.stringify({ session }))
-  const options = { kind: 'family', account: 'tien-hsinglee', digest: hash(session), signal: new AbortController().signal,
+  const options = { kind: 'family', caseId: 'TA-MEM-REAL-001', account: 'tien-hsinglee', digest: hash(session), signal: new AbortController().signal,
     async read(file, args, options) {
       assert.equal(file, '/usr/bin/security')
       assert.deepEqual(args, ['find-generic-password', '-a', 'tien-hsinglee', '-s', 'TA-MEM-REAL-001:payload-family', '-w'])
@@ -24,6 +28,33 @@ test('Keychain handoff is fixed to the role service, checks the digest and clear
   await assert.rejects(readFamilyPhotoKeychain({ ...options, digest: hash('other'), read: async () => ({ stdout: mismatched }) }),
     /scoped Keychain handoff failed/)
   assert(mismatched.every(byte => byte === 0))
+})
+
+test('R2 reads require the exact bound helper and never fall back to security', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'family-photo-helper-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'helper')
+  await writeFile(file, 'fixture helper')
+  const value = { accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) }
+  let calls = 0
+  const scope = { caseId: 'SYNTHETIC-A', accountId: '1'.repeat(32), bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
+  assert.notEqual(handoffScopeFingerprint(scope), handoffScopeFingerprint({ ...scope, bucket: 'fixture-b-bucket' }))
+  assert.notEqual(handoffScopeFingerprint(scope), handoffScopeFingerprint({ ...scope, accountId: '2'.repeat(32) }))
+  const options = { kind: 'reader', caseId: scope.caseId, account: scope.keychainAccount, digest: hash(value.accessKeyId),
+    signal: new AbortController().signal, helper: { path: file, sha256: hash('fixture helper'), scope }, expectedScope: scope,
+    async read(command, args) {
+      calls++
+      assert.equal(command, file)
+      assert.deepEqual(args, ['read', 'reader', scope.caseId, scope.keychainAccount, handoffScopeFingerprint(scope)])
+      return { stdout: Buffer.from(JSON.stringify(value)) }
+    } }
+  assert.deepEqual(await readFamilyPhotoKeychain(options), value)
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, caseId: 'SYNTHETIC-B' }), /scoped Keychain handoff failed/)
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, expectedScope: { ...scope, bucket: 'fixture-b-bucket' } }), /scoped Keychain handoff failed/)
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, helper: undefined }), /scoped Keychain handoff failed/)
+  await writeFile(file, 'changed')
+  await assert.rejects(readFamilyPhotoKeychain(options), /scoped Keychain handoff failed/)
+  assert.equal(calls, 1)
 })
 
 test('protected snapshots reject ownership or visibility drift and unapproved exclude ids', async () => {

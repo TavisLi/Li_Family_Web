@@ -10,6 +10,9 @@ import { up as addLegacyObjectKey } from '../migrations/20260926_020144_issue140
 import { up, down } from '../migrations/20261120_112809_family_media_key.ts'
 import { familyPhotoIntakeAdapter, prepareFamilyPhoto, runFamilyPhotoIntake } from './travel-memory-family-photo-intake.mjs'
 import { observeFamilyMedia } from './travel-memory-family-media-read.mjs'
+import { familyPhotoProtectedObserver } from './travel-memory-family-photo-preservation.mjs'
+import { capturePhotoCreateBeforeImage } from './travel-memory-family-photo-before-image.mjs'
+import { familyPhotoObservationBinding } from './travel-memory-family-photo-reconcile.mjs'
 import { createHash } from 'node:crypto'
 
 const socket = await realpath(process.argv[2])
@@ -80,11 +83,45 @@ try {
     const registry={version:1,travelSlug:'disposable-family',assets:[{assetId,filename:'synthetic.jpeg',
       files:['synthetic.jpeg'],mimeType:'image/jpeg',width:16,height:16,byteSize:original.length,
       provenance:'local-file',locators:[]}]}
+    const origin = await client.query(
+      'INSERT INTO public.travel_plans (slug) VALUES ($1) RETURNING id', ['disposable-origin'])
+    const originId = origin.rows[0].id
+    // Production-shaped pure reconciliation over the disposable database and in-memory objects.
+    const scope = { environment: 'production', slug: registry.travelSlug, locale: 'zh-TW', bucket,
+      accountId: 'a'.repeat(32), target: { projectRef: 'p'.repeat(20), database: 'postgres', schema: 'public' } }
+    const prepared = { slug: scope.slug, assets: 1, entries: [{ assetId, objects,
+      altTextSha256: createHash('sha256').update('Private fixture').digest('hex') }],
+    objectCount: objects.length, originalBytes: original.length, derivativeBytes: objects.slice(1).reduce((n, object) => n + object.bytes, 0) }
+    const binding = familyPhotoObservationBinding({ registry, prepared, scope })
+    const query = client.query.bind(client)
+    const protectedObserver = addedIds => familyPhotoProtectedObserver({
+      slug: scope.slug, originSlug: 'disposable-origin', originId, addedIds,
+    })
+    const image = await capturePhotoCreateBeforeImage({ registry, prepared, scope }, {
+      async observeObjects() {
+        assert.equal(stored.size, 0)
+        return { status: 'PASS', binding, entries: [{ assetId, objects: objects.map(({ key }) => ({ key, state: 'ABSENT_CONFIRMED' })) }] }
+      },
+      async observeMedia() {
+        await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        try {
+          const protectedState = await protectedObserver([])(query)
+          const entries = await observeFamilyMedia({ entries: [{ assetId }], slug: scope.slug, locale: scope.locale, query,
+            guard, verifyVisibility: async () => true })
+          assert.equal((await query('ROLLBACK')).command, 'ROLLBACK')
+          return { status: 'PASS', rollback: 'CONFIRMED', binding, entries, protectedState }
+        } catch (error) {
+          await query('ROLLBACK')
+          throw error
+        }
+      },
+    })
     const result=await runFamilyPhotoIntake({registry,adapter,guard,loadOriginal:async()=>original,
       checkpoint:async event=>steps.push(event.stage),saveReceipt:async receipt=>receipts.push(receipt),
       plan:{environment:'disposable',slug:registry.travelSlug,mode:'family-photo-create',ownerBasis:'ZERO_OWNER_AND_VERSION',
         bucket,locale:'zh-TW',entries:[{assetId,altText:'Private fixture',objects}]}})
     assert.equal(stored.size,4)
+    assert.deepEqual(await protectedObserver([receipts[0].mediaId])(query), image.media.protectedState)
     assert.deepEqual(steps,['OBJECT_INTENT','OBJECT_VERIFIED','OBJECT_INTENT','OBJECT_VERIFIED',
       'OBJECT_INTENT','OBJECT_VERIFIED','OBJECT_INTENT','OBJECT_VERIFIED','MEDIA_INTENT','VERIFIED'])
     assert.equal(receipts[0].originalGetSha256,assetId)
@@ -129,7 +166,7 @@ try {
     assert.equal(familyResponse.headers.get('cache-control'),'private, no-store')
     console.log(JSON.stringify({status:'PASS_LOCAL_ONLY',publicLegacyPreserved:true,
       anonymousListAndIdDenied:true,familyResponseVerified:true,publicUploadRejected:true,privacyRollbackRefused:true,
-      syntheticObjectReadbacks:stored.size,independentMediaReadback:true,exactMediaReconciliation:true}))
+      beforeImageAndPreservation:true,syntheticObjectReadbacks:stored.size,independentMediaReadback:true,exactMediaReconciliation:true}))
   } finally {
     try { await readPayload?.destroy() } finally { await payload.destroy() }
   }

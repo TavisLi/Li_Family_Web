@@ -93,6 +93,7 @@ async function packet(t, worker, deadlineMs = 3000) {
     'travel-memory-family-photo-production-adapter.mjs', 'travel-memory-family-photo-payload-io.mjs',
     'travel-memory-family-photo-r2-io.mjs', 'travel-memory-family-photo-intake.mjs',
     'travel-memory-family-photo-production-context.mjs', 'travel-memory-family-photo-preservation.mjs',
+    'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift',
     'travel-memory-family-media-read.mjs']
     .map(name => file(name.includes('/') ? name : 'src/scripts/' + name, 'fixture')))
   const manifest = {

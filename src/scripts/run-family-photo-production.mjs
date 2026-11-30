@@ -31,6 +31,7 @@ export async function admitFamilyPhotoProduction({ root, directory, expectedMani
     'src/scripts/travel-memory-family-photo-production-adapter.mjs', 'src/scripts/travel-memory-family-photo-payload-io.mjs',
     'src/scripts/travel-memory-family-photo-r2-io.mjs', 'src/scripts/travel-memory-family-photo-intake.mjs',
     'src/scripts/travel-memory-family-photo-production-context.mjs', 'src/scripts/travel-memory-family-photo-preservation.mjs',
+    'src/scripts/family-photo-keychain-scope.mjs', 'src/scripts/travel-memory-family-photo-keychain.swift',
     'src/scripts/travel-memory-family-media-read.mjs']) {
     assert(manifest.artifacts.dependencies.some(({ path: file }) => file === required), 'BLOCK: runtime dependency unbound')
   }

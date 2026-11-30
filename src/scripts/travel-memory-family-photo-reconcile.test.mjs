@@ -149,6 +149,15 @@ test('the bounded Media session admits only the bound roster and requires wire-c
   assert.equal(accepted.counters.queries, 15)
   assert.equal(accepted.entries.length, 842)
   assert.equal(sent.filter(text => text === exactFamilyMediaSelect).length, 9)
+  const protectedRun = await run('I', { observeProtected: async query => {
+    await query('SELECT 1', [])
+    return { originId: 1, protectedSha256: 'a'.repeat(64) }
+  } })
+  assert.equal(protectedRun.status, 'PASS')
+  assert.equal(protectedRun.rollback, 'CONFIRMED')
+  assert.equal(protectedRun.counters.queries, 16)
+  assert.equal(protectedRun.entries.length, 842)
+  assert.deepEqual(protectedRun.protectedState, { originId: 1, protectedSha256: 'a'.repeat(64) })
   const unknown = await run('T')
   assert.equal(unknown.status, 'UNKNOWN')
   assert.equal(unknown.entries, undefined)
@@ -250,4 +259,19 @@ test('media approval preview uses reviewed text, retains verified reuses, and ex
   assert.equal(blocked.plan, null)
   assert.equal(blocked.writerScope, null)
   assert.equal(blocked.counts.REVIEW_RECOVERY, 1)
+})
+
+test('Media bigint byte counts are converted only when exact and bounded', async () => {
+  const { scope, prepared } = fixture()
+  const assetId = prepared.entries[0].assetId
+  const key = assetId.slice(7)
+  const row = { requested_key: key, id: 19, family_key_matches: true, alias_matches: true,
+    type: 'photo', mime_type: 'image/jpeg', bytes: '100', alt_text_sha: 'b'.repeat(64),
+    public_storage: false, has_owner: false }
+  const observe = value => observeFamilyMedia({ entries: [{ assetId }], slug: scope.slug, locale: scope.locale,
+    guard() {}, verifyVisibility: async () => true, query: async () => ({ rows: [{ ...row, bytes: value }] }) })
+  assert.equal((await observe('100'))[0].media.bytes, 100)
+  for (const value of ['100.0', '-1', '01', '9007199254740993', '33554433', null]) {
+    assert.equal((await observe(value))[0].media.state, 'CONFLICT')
+  }
 })
