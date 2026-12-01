@@ -21,6 +21,8 @@ The manifest hash, target, exact asset and object scope, write ceilings, baselin
 
 Credential validity and approval validity are separate clocks. Credentials must cover the complete active run and are checked at launch. This policy does not extend or renew a credential, revive an expired or revoked approval, authorize another write attempt after an unresolved write, or permit blind replay. Verified per-asset receipts remain reusable after interruption when their hashes and bindings validate. A stopped run resumes only through the exact reconciliation and recovery branches in its newly admitted manifest.
 
+Complete the packet, CI and other independent readiness work before requesting a short-lived credential handoff. At handoff and again at launch, calculate the remaining credential lifetime against the packet's full execution deadline plus a startup and shutdown margin. Schedule the handoff close to launch so the run receives the provider's full available lifetime. If the credential cannot cover that interval, do not ask for it yet. Keep the longer Human approval window independent so review or scheduling delays do not consume credential lifetime. The runner must fail admission before any write when the calculated interval does not fit.
+
 The seven-day default does not change historical sealed packets or receipts. The packet producer must enforce the default for new media manifests and provide an explicit, reviewable override when a shorter or longer window is justified.
 
 ## Payload Keychain handoff continuity
