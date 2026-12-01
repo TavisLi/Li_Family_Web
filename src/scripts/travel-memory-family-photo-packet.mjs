@@ -17,7 +17,7 @@ import { verifyPhotoCreateBeforeImage } from './travel-memory-family-photo-befor
 import { familyPhotoPreservationSql } from './travel-memory-family-photo-preservation.mjs'
 import { bindFamilyPhotoProductionContext } from './travel-memory-family-photo-production-context.mjs'
 import { familyPhotoWriterBatches } from './travel-memory-family-photo-writer.mjs'
-import { reviewFamilyPhotoSource } from './travel-memory-family-photo-reconcile.mjs'
+import { buildFamilyPhotoCreateReview, familyPhotoWrites, projectFamilyPhotoBatch, reviewFamilyPhotoSource } from './travel-memory-family-photo-reconcile.mjs'
 
 const target = 'iujasyrvypdcmkmorcud/postgres/public'
 const caseId = 'TA-MEM-REAL-001'
@@ -81,9 +81,9 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     return bytes
   }
   const json = async name => JSON.parse(await input(name))
-  const [config, review, prepared, registry, sourceBytes, index, credentials, handoff, helper, before] = await Promise.all([
+  const [config, review, prepared, registry, sourceBytes, index, credentials, handoff, helper, limits, before] = await Promise.all([
     json('case.json'), json('review.json'), json('prepared.json'), json('registry.json'), input('source.md'),
-    json('original-index.json'), json('credential-evidence.json'), json('handoff-plan.json'), input('keychain-helper'),
+    json('original-index.json'), json('credential-evidence.json'), json('handoff-plan.json'), input('keychain-helper'), json('limits.json'),
     json('before.json'),
   ])
   familyPhotoWriterBatches(review)
@@ -99,9 +99,20 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   assert.ok(originPlanSlug, 'BLOCK: missing origin Plan')
   assert.equal(sha(sourceBytes), plan.evidence.sourceSha256)
   assert.equal(sha(JSON.stringify(registry)), plan.evidence.registrySha256)
-  const protectedState = verifyPhotoCreateBeforeImage({ prepared, registry, scope, before })
+  const active = plan.batchAssetIds ? projectFamilyPhotoBatch(prepared, plan.batchAssetIds) : prepared
+  const protectedState = verifyPhotoCreateBeforeImage({ prepared: active, registry, scope, before, batchAssetIds: plan.batchAssetIds })
   assert.equal(protectedState.originId, plan.evidence.originPlanId)
-  assert.deepEqual(plan.entries, prepared.entries.map(({ assetId }) => photos.get(assetId)), 'BLOCK: approved roster drift')
+  if (plan.batchAssetIds) {
+    assert.equal(prepared.entries.length, 842, 'BLOCK: full Source roster required')
+    const rebuilt = buildFamilyPhotoCreateReview({ prepared, registry, scope, sourceMarkdown, sourceSha256: plan.evidence.sourceSha256,
+      batchAssetIds: plan.batchAssetIds, mediaSnapshot: before.media, objectSnapshot: before.objects,
+      current: { status: 'PASS', rollback: before.media.rollback, target, slug, locale: plan.locale, ownerCount: 0,
+        versionCount: 0, originPlanSlug, originPlanId: protectedState.originId, receiptSha256: plan.evidence.currentReceiptSha256 } })
+    const { inputSha256: _inputSha256, ...approved } = review
+    assert.deepEqual(rebuilt, approved, 'BLOCK: approved batch or recovery facts drift')
+  } else {
+    assert.deepEqual(plan.entries, prepared.entries.map(({ assetId }) => photos.get(assetId)), 'BLOCK: approved roster drift')
+  }
   assert.equal(sha(JSON.stringify(before.media)), plan.evidence.mediaSnapshotSha256)
   assert.equal(sha(JSON.stringify(before.objects)), plan.evidence.objectSnapshotSha256)
   const handoffScope = validateHandoffScope(handoff.scope)
@@ -127,7 +138,9 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   assert.equal(credentials.parent.permission, 'Object Read & Write')
   for (const kind of ['reader', 'parent', 'admin', 'family']) {
     assert.match(credentials[kind].digest, digestPattern)
-    assert(Date.parse(credentials[kind].expiresAt) >= Date.parse(manifest.approval.validUntil), 'BLOCK: credential window')
+    assert(Number.isFinite(Date.parse(credentials[kind].expiresAt)) &&
+      Date.parse(credentials[kind].expiresAt) >= Date.parse(manifest.approval.validFrom) + limits.deadlineMs,
+      'BLOCK: credential does not cover the approved execution duration')
   }
   assert([credentials.admin.id, credentials.family.id].every(id => Number.isSafeInteger(id) && id > 0))
   assert.notEqual(credentials.admin.id, credentials.family.id)
@@ -136,7 +149,7 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   assert.equal(await realpath(index.root), index.root)
   assert(path.isAbsolute(index.root) && index.root !== path.parse(index.root).root)
   const originals = new Map(index.rows.map(row => [row.assetId, row]))
-  assert.equal(originals.size, plan.entries.length)
+  assert.equal(originals.size, prepared.entries.length)
   assert.equal(index.rows.length, originals.size)
   const loadOriginal = async id => {
     const row = originals.get(id)
@@ -157,12 +170,13 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
       return bytes
     } finally { await handle.close() }
   }
-  for (const { assetId, objects } of plan.entries) {
+  for (const entry of plan.entries) {
+    const { assetId, objects } = entry
     const row = originals.get(assetId)
     assert.equal(row?.byteSize, objects[0].bytes)
     assert(Array.isArray(row.relativeOriginals) && typeof row.relativeOriginals[0] === 'string' &&
       !path.isAbsolute(row.relativeOriginals[0]) && !row.relativeOriginals[0].split('/').includes('..'))
-    if (verifyOriginals) await loadOriginal(assetId)
+    if (verifyOriginals && familyPhotoWrites(entry).length) await loadOriginal(assetId)
   }
   for (const name of ['select-tls-policy.json', 'ca-review.json', 'server-root.crt']) await input(name)
   const policy = await json('select-tls-policy.json')
@@ -217,13 +231,19 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
   const output = (name, bytes) => writeFile(path.join(directory, name), bytes, { mode: 0o600, flag: 'wx' })
   const packetPath = name => path.join(relative, name)
   const { packageManager } = JSON.parse(await readFile(path.join(root, 'package.json')))
+  const review = JSON.parse(await readFile(path.join(directory, 'review.json')))
   const { deadlineMs } = JSON.parse(await readFile(path.join(directory, 'limits.json')))
   assert(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 && deadlineMs <= 10800000)
-  assert(Date.parse(validUntil) - Math.max(Date.now(), Date.parse(validFrom)) > deadlineMs + 3000)
+  const approvalWindowMs = Date.parse(validUntil) - Date.parse(validFrom)
+  assert(approvalWindowMs > deadlineMs + 3000)
+  assert(approvalWindowMs <= 7 * 24 * 60 * 60 * 1000, 'BLOCK: Production media approval exceeds the seven-day default')
   const manifest = { version: 1, runId, environment: 'production', target,
     runtime: { node: process.versions.node, pnpm: packageManager.slice(5), bootstrap: { entrypoint, envNames: [] }, schemaPush: 'disabled' },
-    scope: { include: [caseId, '842 new private photos and independent preservation readback'],
-      exclude: ['draft content', 'deployment', 'release', 'recovery mutation', 'cleanup'],
+    scope: { include: [caseId, review.plan.batchAssetIds
+      ? `Exact batch: ${review.plan.entries.length} photos, ${review.limits.mediaCreates} Media creates, ${review.limits.storagePuts} conditional PUTs and independent readback (up to 3 attempts per settled transient R2 GET)`
+      : '842 new private photos and independent preservation readback'],
+      exclude: ['draft content', 'deployment', 'release', 'cleanup', ...(review.plan.batchAssetIds
+        ? ['existing Media changes', 'existing object changes'] : ['recovery mutation'])],
       expectedEffects: ['travel-memory-family-photo-create'], stopConditions: ['drift', 'conflict', 'warning', 'deadline', 'unknown'],
       baseline: 'Add-only before-image and case evidence bound by artifact SHA-256' },
     artifacts: { executor: { path: packetPath('worker.mjs'), sha256: sha(worker) },

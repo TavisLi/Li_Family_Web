@@ -13,6 +13,26 @@ Human accepted this policy on 2026-11-03. For new, separately authorized Product
 
 Preserve historical packets, receipts, hashes and consumed approvals unchanged. This route grants no Production access by itself and does not change Production mutation, migration, destructive operation, deployment, merge or other independent gates, including their existing admission and evidence requirements. Sealed runs retain their original conditions; an old approval is not expanded by this policy.
 
+## Exact Production media approval window
+
+For a new, immutable Production media manifest, use a seven-calendar-day Human approval window by default. The window covers delayed launch and interruption recovery so that waiting for availability does not force the photo preparation work to be repeated. A different duration requires a concrete operational reason and must remain within any provider credential lifetime bound by the packet.
+
+The manifest hash, target, exact asset and object scope, write ceilings, baseline, stop conditions and excluded actions remain fixed for the whole window. Before each launch or resumed attempt, the runner must revalidate the Human approval, credential scope and expiry, fresh per-asset observations, database role/TLS/rollback, and protected-data fingerprint. A change invalidates the affected evidence and requires a new exact approval.
+
+Credential validity and approval validity are separate clocks. Credentials must cover the complete active run and are checked at launch. This policy does not extend or renew a credential, revive an expired or revoked approval, authorize another write attempt after an unresolved write, or permit blind replay. Verified per-asset receipts remain reusable after interruption when their hashes and bindings validate. A stopped run resumes only through the exact reconciliation and recovery branches in its newly admitted manifest.
+
+The seven-day default does not change historical sealed packets or receipts. The packet producer must enforce the default for new media manifests and provide an explicit, reviewable override when a shorter or longer window is justified.
+
+## Payload Keychain handoff continuity
+
+Before any new Admin/Family Payload login, inspect the exact login Keychain file used by the handoff helper and both exact service/account pairs. Record only item presence, role, expiry, and a digest comparison; never expose session bytes. Reuse a present session only when its role, identity, scope, digest, and remaining lifetime satisfy the newly admitted run.
+
+If an exact-name item is expired, remove only that item from the inspected Keychain, preserve the cleanup receipt, then admit one fresh login per required role. If an item is still valid, do not overwrite it or send another login merely to refresh the receipt. If lookup reports absent while the Keychain API reports a duplicate, stop before login and diagnose with metadata-only Keychain search plus the numeric OSStatus. Do not repeat login posts to discover a save error.
+
+After storage, read back both exact services from the same explicit Keychain, verify role and expiry, and compare each session digest with the login receipt before reporting handoff PASS. A save failure records the failing role, Keychain operation, numeric OSStatus, and whether any item created by that attempt was rolled back. Never include credentials or raw Keychain output. An UNKNOWN result does not authorize another login attempt.
+
+This check is a required handoff preflight and receipt contract for future #105-operated Payload handoffs. It does not authorize Production reads or media writes. Existing sealed handoffs retain their original rules.
+
 ## Files for one run
 
 Keep one run directory with `manifest.json`, `ledger.json`, `evidence.json`, and `dependencies.json`. `approval.json` exists only after a separate human decision. `current-state.json` is generated; never edit it by hand. Raw receipts and query output may live beside these files, with their paths referenced from ledger events.

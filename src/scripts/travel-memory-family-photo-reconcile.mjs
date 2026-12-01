@@ -158,34 +158,55 @@ export function reviewFamilyPhotoSource({ sourceMarkdown, sourceSha256, prepared
   return { originPlanSlug: source.originPlan, photos }
 }
 
+// Keep the full Source roster intact, but observe and execute only these exact assets.
+export function projectFamilyPhotoBatch(prepared, assetIds) {
+  const selected = new Set(assetIds)
+  assert(selected.size > 0 && selected.size === assetIds.length)
+  const entries = prepared.entries.filter(entry => selected.has(entry.assetId))
+  assert.deepEqual(entries.map(entry => entry.assetId), assetIds, 'BLOCK: batch roster drift')
+  const originalBytes = entries.reduce((sum, entry) => sum + entry.objects[0].bytes, 0)
+  const totalBytes = entries.flatMap(entry => entry.objects).reduce((sum, object) => sum + object.bytes, 0)
+  return { ...prepared, entries, assets: entries.length, objectCount: entries.length * familyPhotoVariants.length,
+    originalBytes, derivativeBytes: totalBytes - originalBytes }
+}
+
+export const familyPhotoWrites = entry => entry.objects.filter(object =>
+  !entry.missingKeys || entry.missingKeys.includes(object.key))
+
 export function buildFamilyPhotoCreateReview(input) {
-  const { current, scope, sourceSha256 } = input
+  const { current, scope, sourceSha256, batchAssetIds } = input
   const target = [scope.target.projectRef, scope.target.database, scope.target.schema].join('/')
   const { originPlanSlug, photos } = reviewFamilyPhotoSource(input)
   assert(current?.status === 'PASS' && current.rollback === 'CONFIRMED' && current.target === target &&
     current.slug === scope.slug && current.locale === scope.locale && current.ownerCount === 0 && current.versionCount === 0 &&
     originPlanSlug && current.originPlanSlug === originPlanSlug && Number.isSafeInteger(current.originPlanId) &&
     current.originPlanId > 0 && isFamilyAssetKey(current.receiptSha256), 'BLOCK: Current new-owner evidence incomplete')
-  const reconciliation = reconcileFamilyPhotoSnapshots(input)
+  const prepared = batchAssetIds ? projectFamilyPhotoBatch(input.prepared, batchAssetIds) : input.prepared
+  const reconciliation = reconcileFamilyPhotoSnapshots({ ...input, prepared })
   const { counts, evidence } = reconciliation
-  const ready = reconciliation.status === 'READY_FOR_REVIEW' && counts.REVIEW_RECOVERY === 0
-  const entries = ready ? reconciliation.rows.filter(row => row.decision === 'REVIEW_CREATE').map(row => photos.get(row.assetId)) : []
+  const ready = reconciliation.status === 'READY_FOR_REVIEW' && (batchAssetIds || counts.REVIEW_RECOVERY === 0)
+  const entries = ready ? reconciliation.rows.filter(row => batchAssetIds || row.decision === 'REVIEW_CREATE').map(row => {
+    const entry = photos.get(row.assetId)
+    return batchAssetIds ? { ...entry, existingMediaId: row.mediaId,
+      missingKeys: row.objects.filter(object => object.state === 'ABSENT').map(object => object.key) } : entry
+  }) : []
   const reuses = ready ? reconciliation.rows.filter(row => row.decision === 'REUSE_MEDIA')
     .map(({ assetId, mediaId }) => ({ assetId, mediaId })) : []
-  const limits = { mediaCreates: entries.length,
-    storagePuts: entries.reduce((total, entry) => total + entry.objects.length, 0),
-    uploadBytes: entries.reduce((total, entry) => total + entry.objects.reduce((sum, object) => sum + object.bytes, 0), 0) }
+  const writes = entries.flatMap(familyPhotoWrites)
+  const limits = { mediaCreates: entries.filter(entry => entry.existingMediaId == null).length,
+    storagePuts: writes.length, uploadBytes: writes.reduce((sum, object) => sum + object.bytes, 0) }
   // Credentials are issued separately. This is only the
   // exact scope proposed for the upload, separate from the readback identity.
-  const writerScope = entries.length ? {
+  const writerScope = writes.length ? {
     accountId: scope.accountId,
     bucket: scope.bucket,
     actions: ['PutObject'],
-    objectPaths: entries.flatMap(entry => entry.objects.map(object => object.key)),
+    objectPaths: writes.map(object => object.key),
   } : null
   return { status: ready ? 'READY_FOR_REVIEW' : 'BLOCK', assets: reconciliation.assets, counts, limits, reuses,
     writerScope, plan: entries.length ? { environment: scope.environment, target, slug: scope.slug, locale: scope.locale,
       accountId: scope.accountId, bucket: scope.bucket, mode: 'family-photo-create', ownerBasis: 'ZERO_OWNER_AND_VERSION',
+      ...(batchAssetIds ? { batchAssetIds } : {}),
       evidence: { sourceSha256, currentReceiptSha256: current.receiptSha256, originPlanId: current.originPlanId,
         registrySha256: evidence.binding.registrySha256,
         mediaSnapshotSha256: evidence.mediaSnapshotSha256, objectSnapshotSha256: evidence.objectSnapshotSha256 },

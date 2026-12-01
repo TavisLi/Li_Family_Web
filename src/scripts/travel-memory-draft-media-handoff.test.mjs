@@ -4,10 +4,10 @@ import path from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { buildDraftMediaHandoff } from './travel-memory-draft-media-handoff.mjs'
+import { buildDraftMediaHandoff, preserveInterruptedPhotoReceipts } from './travel-memory-draft-media-handoff.mjs'
 
 const load = name => import(pathToFileURL(path.join(process.cwd(), 'src/scripts', name)).href)
-const { familyPhotoObservationBinding } = await load('travel-memory-family-photo-reconcile.mjs')
+const { familyPhotoObservationBinding, projectFamilyPhotoBatch } = await load('travel-memory-family-photo-reconcile.mjs')
 const { familyPhotoPreservationReadback: verifyPreservation } = await load('travel-memory-family-photo-preservation.mjs')
 const { mergeVerifiedMediaReceipt: mergeReceipt } = await load('travel-memory-media-transfer.mjs')
 const { previewNewMemory } = await load('travel-memory-new-review.mjs')
@@ -96,4 +96,21 @@ test('partial, mixed-run or unpreserved evidence cannot produce a Registry', () 
     mutate(input)
     assert.throws(() => run(input))
   }
+})
+
+
+test('an interrupted attempt preserves completed receipts after DB-only readback and isolates the in-flight photo', () => {
+  const input = fixture()
+  const [done, interrupted] = input.receipts
+  const prepared = projectFamilyPhotoBatch(input.prepared, [done.assetId])
+  const after = { ...input.after.media, entries: input.after.media.entries.slice(0, 1),
+    binding: familyPhotoObservationBinding({ prepared, registry: input.registry, scope: input.after.media.binding.scope }) }
+  const evidence = { ...input, before: input.before.media, after, receipts: [done], verifyPreservation, mergeReceipt,
+    checkpoints: [{ assetId: interrupted.assetId, stage: 'OBJECT_INTENT', key: interrupted.objects[0].key }] }
+  const output = preserveInterruptedPhotoReceipts(evidence)
+  assert.equal(output.registry.assets[0].locators[0].payloadId, done.mediaId)
+  assert.deepEqual(output.registry.assets[1].locators, [])
+  assert.deepEqual(output.reconcile, [interrupted.assetId])
+  assert.throws(() => preserveInterruptedPhotoReceipts({ ...evidence,
+    after: { ...after, protectedState: { ...after.protectedState, protectedSha256: hash('drift') } } }), /protected data changed/)
 })

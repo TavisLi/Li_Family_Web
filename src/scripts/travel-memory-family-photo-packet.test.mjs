@@ -7,7 +7,7 @@ import test from 'node:test'
 
 import { familyPhotoObjectKey, familyPhotoVariants } from '../payload/family-media.ts'
 import { admitFamilyPhotoProduction } from './run-family-photo-production.mjs'
-import { capturePhotoCreateBeforeImage, verifyPhotoCreateBeforeImage } from './travel-memory-family-photo-before-image.mjs'
+import { capturePhotoCreateBeforeImage, projectFamilyPhotoBeforeImage, verifyPhotoCreateBeforeImage } from './travel-memory-family-photo-before-image.mjs'
 import { sealFamilyPhotoPacket } from './travel-memory-family-photo-packet.mjs'
 import { buildFamilyPhotoCreateReview, familyPhotoObservationBinding } from './travel-memory-family-photo-reconcile.mjs'
 import { familyPhotoWriterLimits } from './travel-memory-family-photo-writer.mjs'
@@ -15,7 +15,7 @@ import { familyPhotoWriterLimits } from './travel-memory-family-photo-writer.mjs
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const root = await realpath(process.cwd())
 
-test('offline seal binds the real worker and before-image to #105 admission', async t => {
+test('offline seal binds an exact recovery batch and before-image to #105 admission', async t => {
   const staging = path.join(root, '.travel-media-staging')
   await mkdir(staging, { mode: 0o700, recursive: true })
   const directory = await mkdtemp(path.join(staging, 'packet-test-'))
@@ -61,10 +61,6 @@ test('offline seal binds the real worker and before-image to #105 admission', as
     entries: entries.map(({ assetId }) => ({ assetId, media: { state: 'ABSENT_CONFIRMED' } })) },
   objects: { status: 'PASS', binding, entries: entries.map(({ assetId, objects }) =>
     ({ assetId, objects: objects.map(({ key }) => ({ key, state: 'ABSENT_CONFIRMED' })) })) } }
-  const review = buildFamilyPhotoCreateReview({ prepared, registry, scope, sourceMarkdown, sourceSha256: sha(sourceMarkdown),
-    mediaSnapshot: before.media, objectSnapshot: before.objects,
-    current: { status: 'PASS', rollback: 'CONFIRMED', target, slug: scope.slug, locale: scope.locale,
-      ownerCount: 0, versionCount: 0, originPlanSlug: 'fixture-plan', originPlanId: 42, receiptSha256: 'a'.repeat(64) } })
   assert.deepEqual(await capturePhotoCreateBeforeImage({ prepared, registry, scope }, {
     observeMedia: async () => before.media,
     observeObjects: async () => before.objects,
@@ -72,6 +68,16 @@ test('offline seal binds the real worker and before-image to #105 admission', as
   const conflicted = structuredClone(before)
   conflicted.objects.entries[0].objects[0].state = 'UNKNOWN'
   assert.throws(() => verifyPhotoCreateBeforeImage({ prepared, registry, scope, before: conflicted }))
+  const batchAssetIds = [entries[1].assetId]
+  const batchBefore = projectFamilyPhotoBeforeImage({ prepared, registry, scope, before, batchAssetIds })
+  batchBefore.objects.entries[0].objects[0] = { ...entries[1].objects[0], state: 'FOUND' }
+  const review = buildFamilyPhotoCreateReview({ prepared, registry, scope, sourceMarkdown, sourceSha256: sha(sourceMarkdown),
+    batchAssetIds, mediaSnapshot: batchBefore.media, objectSnapshot: batchBefore.objects,
+    current: { status: 'PASS', rollback: 'CONFIRMED', target, slug: scope.slug, locale: scope.locale,
+      ownerCount: 0, versionCount: 0, originPlanSlug: 'fixture-plan', originPlanId: 42, receiptSha256: 'a'.repeat(64) } })
+  assert.equal(review.counts.REVIEW_RECOVERY, 1)
+  assert.deepEqual(review.plan.entries[0].missingKeys, entries[1].objects.slice(1).map(object => object.key))
+  assert.equal(review.limits.storagePuts, 3)
   const item = await lstat(directory, { bigint: true })
   const helper = '#!/bin/sh\nexit 1\n'
   await put('keychain-helper', helper)
@@ -105,15 +111,16 @@ test('offline seal binds the real worker and before-image to #105 admission', as
     parent: { permission: 'Object Read & Write', digest: 'd'.repeat(64), expiresAt } }
   const inputs = { 'case.json': { deploymentSha256: shaFixture, schemaSha256: shaFixture, providerEvidenceSha256: shaFixture,
     db: { host, port: 6543, loginRole: 'fixture', effectiveRole: 'fixture' } }, 'review.json': review, 'prepared.json': prepared,
-  'registry.json': registry, 'source.md': sourceMarkdown, 'before.json': before, 'handoff-plan.json': handoff,
+  'registry.json': registry, 'source.md': sourceMarkdown, 'before.json': batchBefore, 'handoff-plan.json': handoff,
   'credential-evidence.json': credentialEvidence, 'select-tls-policy.json': policy, 'ca-review.json': caReview,
   'original-index.json': { root: originals, registrySha256: sha(raw(registry)), rows }, 'limits.json': { deadlineMs: 5000 } }
   await Promise.all(Object.entries(inputs).map(([name, data]) => put(name, data)))
-  const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: expiresAt }
+  const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString() }
   const expectedManifest = await sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window })
   const admission = { root, directory, expectedManifest, expectedApproval: 'e'.repeat(64) }
   await assert.rejects(admitFamilyPhotoProduction(admission), { code: 'ENOENT' })
   const manifest = JSON.parse(await readFile(path.join(directory, 'manifest.json')))
+  assert.match(manifest.scope.include[1], /1 photos, 1 Media creates, 3 conditional PUTs/)
   const approval = { source: 'Synthetic fixture decision', manifestSha256: expectedManifest, action: 'production-media',
     environment: manifest.environment, target, scope: manifest.scope.include, baseline: manifest.scope.baseline,
     stopConditions: manifest.scope.stopConditions, ...window, revoked: false }

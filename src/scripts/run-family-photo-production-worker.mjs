@@ -5,7 +5,6 @@ import path from 'node:path'
 import { admitFamilyPhotoProduction } from './run-family-photo-production.mjs'
 import { runFamilyPhotoIntake } from './travel-memory-family-photo-intake.mjs'
 import { familyPhotoProductionAdapter } from './travel-memory-family-photo-production-adapter.mjs'
-import { familyPhotoWriterLimits } from './travel-memory-family-photo-writer.mjs'
 
 const caseSlug = '202607-chongqing-yangtze-river-memory'
 
@@ -50,6 +49,7 @@ export async function runFamilyPhotoProductionWorker({ root, directory, expected
     status, code, phase, sessionId: `${manifest.runId}:${process.pid}`,
     manifestSha256: expectedManifest, terminalExit: status === 'PASS' ? 0 : 1,
     automaticRetry: false, verified,
+    ...(clients?.readCounters?.() ? { objectReadback: clients.readCounters() } : {}),
   })
   let receipt
   try {
@@ -79,13 +79,17 @@ export async function runFamilyPhotoProductionWorker({ root, directory, expected
     })
     phase = 'preservation'
     guard()
-    assert.equal(verified, familyPhotoWriterLimits.assets)
+    assert.equal(verified, review.plan.entries.length)
     assert.equal(await verifyPreservation(verifiedReceipts), true, 'BLOCK: data preservation unverified')
     guard()
     receipt = summary('PASS', 'FAMILY_PHOTO_PRODUCTION_VERIFIED')
-  } catch {
+  } catch (error) {
     receipt = summary(mutationIntent ? 'UNKNOWN' : 'BLOCK',
       mutationIntent ? 'FAMILY_PHOTO_STOP_AFTER_INTENT' : 'FAMILY_PHOTO_STOP_BEFORE_INTENT')
+    if (['admin', 'family', 'reader', 'parent'].includes(error?.keychainStage) &&
+        ['TIMEOUT', 'UNAVAILABLE'].includes(error?.keychainResult)) {
+      receipt.keychain = { stage: error.keychainStage, result: error.keychainResult }
+    }
   } finally {
     clients?.close()
     context?.close?.()
