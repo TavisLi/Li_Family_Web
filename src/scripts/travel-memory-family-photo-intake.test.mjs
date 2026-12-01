@@ -317,6 +317,14 @@ test('an ambiguous PUT preserves its attempt and stops without retry or Media cr
   assert.equal(attempts, 2)
   assert.deepEqual(receipts, [])
   assert.deepEqual(registry.assets[0].locators, [])
+
+  const missingKeys = reconciled.rows[0].objects.filter(object => object.state === 'ABSENT').map(object => object.key)
+  const writes = []
+  options.adapter.putIfAbsent = async input => { writes.push(input.Key); await put(input) }
+  const recovered = await runFamilyPhotoIntake({ ...options,
+    plan: { ...plan, entries: [{ ...entry, existingMediaId: null, missingKeys }] } })
+  assert.deepEqual(writes, entry.objects.slice(2).map(object => object.key))
+  assert.equal(recovered.assets[0].locators[0].payloadId, 99)
 })
 
 test('an ambiguous Media acknowledgement preserves the objects without retry or a verified locator', async () => {
@@ -343,4 +351,12 @@ test('an ambiguous Media acknowledgement preserves the objects without retry or 
   assert.equal(attempts, 1)
   assert.deepEqual(receipts, [])
   assert.deepEqual(registry.assets[0].locators, [])
+
+  options.adapter.findMediaByFamilyKey = async () => [99]
+  const unexpectedWrite = async () => assert.fail('replayed a verified asset')
+  options.adapter.putIfAbsent = options.adapter.createMedia = unexpectedWrite
+  const recovered = await runFamilyPhotoIntake({ ...options, loadOriginal: unexpectedWrite,
+    plan: { ...plan, entries: [{ ...entry, existingMediaId: 99, missingKeys: [] }] } })
+  assert.equal(recovered.assets[0].locators[0].payloadId, 99)
+  assert.equal(receipts.length, 1)
 })

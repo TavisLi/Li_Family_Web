@@ -8,6 +8,7 @@ import { evaluateAuthorization, verifyManifestFiles } from './run-contract.mjs'
 import { validateMediaRegistry } from './travel-memory-media-registry.ts'
 import { mergeVerifiedMediaReceipt } from './travel-memory-media-transfer.mjs'
 import { maxFamilyPhotoBytes as maxPhotoBytes, readFamilyPhotoObject } from './travel-memory-family-photo-object-read.mjs'
+import { familyPhotoWrites } from './travel-memory-family-photo-reconcile.mjs'
 import { verifyFamilyPhotoWriterBaseline } from './travel-memory-family-photo-writer.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -96,20 +97,25 @@ export async function runFamilyPhotoIntake({
   for (const entry of plan.entries) {
     guard()
     const asset = merged.assets.find(item=>item.assetId===entry.assetId)
-    assert(asset && !asset.locators.some(locator=>locator.environment===environment && locator.verified),
-      'BLOCK: duplicate, verified or unknown family asset')
-    const {sourcePath} = entry
+    const { existingMediaId, sourcePath } = entry
+    assert(asset && asset.locators.filter(locator => locator.environment === environment).every(locator =>
+      locator.verified && locator.payloadId === existingMediaId), 'BLOCK: duplicate, verified or unknown family asset')
     assert.equal(sourcePath,asset.sourcePath,'BLOCK: approved family Media alias drift')
     assert(typeof entry.altText === 'string' && entry.altText.trim() && entry.altText === entry.altText.trim())
     if (environment === 'production') {
       assert.equal(digest(entry.altText),entry.altTextSha256,'BLOCK: approved altText SHA drift')
     }
-    const prepared = await prepareFamilyPhoto(await loadOriginal(entry.assetId),entry.assetId)
-    assert.equal(prepared.buffers.original.length,asset.byteSize)
-    assert.deepEqual(prepared.objects,entry.objects,'BLOCK: approved object bundle drift')
-    assert.equal((await adapter.findMediaByFamilyKey(prepared.familyAssetKey)).length,0,'BLOCK: prior family Media exists')
+    const familyAssetKey = entry.assetId.slice(7)
+    const writes = familyPhotoWrites(entry)
+    const prepared = writes.length ? await prepareFamilyPhoto(await loadOriginal(entry.assetId),entry.assetId) : null
+    if (prepared) {
+      assert.equal(prepared.buffers.original.length,asset.byteSize)
+      assert.deepEqual(prepared.objects,entry.objects,'BLOCK: approved object bundle drift')
+    }
+    assert.deepEqual(await adapter.findMediaByFamilyKey(familyAssetKey), existingMediaId == null ? [] : [existingMediaId],
+      'BLOCK: prior family Media identity changed')
 
-    for (const object of prepared.objects) {
+    for (const object of writes) {
       guard()
       await checkpoint({assetId:entry.assetId,stage:'OBJECT_INTENT',key:object.key})
       guard()
@@ -122,15 +128,18 @@ export async function runFamilyPhotoIntake({
       await checkpoint({assetId:entry.assetId,stage:'OBJECT_VERIFIED',key:object.key})
     }
     guard()
-    await checkpoint({assetId:entry.assetId,stage:'MEDIA_INTENT'})
-    guard()
-    const mediaId = await adapter.createMedia({ locale:plan.locale, type:'photo', familyAssetKey:prepared.familyAssetKey,
-      altText:entry.altText,mimeType:'image/jpeg',filesize:asset.byteSize, ...(sourcePath ? {sourcePath} : {}) })
+    let mediaId = existingMediaId
+    if (mediaId == null) {
+      await checkpoint({assetId:entry.assetId,stage:'MEDIA_INTENT'})
+      guard()
+      mediaId = await adapter.createMedia({ locale:plan.locale, type:'photo', familyAssetKey,
+        altText:entry.altText,mimeType:'image/jpeg',filesize:asset.byteSize, ...(sourcePath ? {sourcePath} : {}) })
+    }
     assert(Number.isSafeInteger(mediaId) && mediaId>0,'BLOCK: family Media create unknown')
     guard()
     const doc = await adapter.readMedia(mediaId,plan.locale)
     assert.equal(doc.id,mediaId)
-    assert.equal(doc.familyAssetKey,prepared.familyAssetKey)
+    assert.equal(doc.familyAssetKey,familyAssetKey)
     assert.equal(doc.altText,entry.altText)
     assert.equal(doc.type,'photo')
     assert.equal(doc.mimeType,'image/jpeg')
@@ -139,7 +148,7 @@ export async function runFamilyPhotoIntake({
     assert(!doc.filename && !doc.relatedTravelRecord,'BLOCK: private Media route or owner drift')
     const receipt = {
       stage:'VERIFIED',assetId:entry.assetId,mediaId,inputBytes:asset.byteSize,
-      originalGetBytes:asset.byteSize, originalGetSha256:entry.assetId, objects:prepared.objects,
+      originalGetBytes:asset.byteSize, originalGetSha256:entry.assetId, objects:entry.objects,
       locator:{environment,payloadId:mediaId,verified:true,verifiedByteHash:entry.assetId, ...(sourcePath ? {sourcePath} : {})},
     }
     const next = mergeVerifiedMediaReceipt(merged,receipt)

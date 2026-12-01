@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -9,7 +10,7 @@ import { capturePhotoCreateBeforeImage } from './travel-memory-family-photo-befo
 import { readFamilyMediaSnapshot } from './travel-memory-family-media-read.mjs'
 import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from './travel-memory-family-photo-preservation.mjs'
 import { observeFamilyPhotoAbsence } from './travel-memory-family-photo-production-adapter.mjs'
-import { buildFamilyPhotoCreateReview, familyPhotoObservationBinding } from './travel-memory-family-photo-reconcile.mjs'
+import { buildFamilyPhotoCreateReview, familyPhotoObservationBinding, projectFamilyPhotoBatch } from './travel-memory-family-photo-reconcile.mjs'
 import { familyPhotoWriterBatches, signFamilyPhotoWriter } from './travel-memory-family-photo-writer.mjs'
 import { handoffScopeFingerprint, validateHandoffScope } from './family-photo-keychain-scope.mjs'
 
@@ -33,7 +34,8 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
     }
     const command = r2 ? helper.path : '/usr/bin/security'
     const args = r2 ? ['read', kind, caseId, account, handoffScopeFingerprint(helper.scope)] :
-      ['find-generic-password', '-a', account, '-s', caseId + ':' + keychainServices[kind], '-w']
+      ['find-generic-password', '-a', account, '-s', caseId + ':' + keychainServices[kind], '-w',
+        path.join(homedir(), 'Library/Keychains/login.keychain-db')]
     const result = await read(command, args,
       { encoding: 'buffer', timeout: 120000, maxBuffer: 8192, signal })
     buffer = result.stdout
@@ -48,8 +50,10 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
       assert.equal(sha(value.accessKeyId), digest)
     }
     return value
-  } catch {
-    throw new Error('BLOCK: scoped Keychain handoff failed')
+  } catch (error) {
+    throw Object.assign(new Error('BLOCK: scoped Keychain handoff failed'), {
+      keychainStage: kind, keychainResult: !signal?.aborted && error?.killed === true ? 'TIMEOUT' : 'UNAVAILABLE',
+    })
   } finally {
     buffer?.fill(0)
   }
@@ -57,10 +61,12 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
 
 // The sealed entry binds the CA/pg factory, scope and handoff receipts before calling this.
 export async function bindFamilyPhotoProductionContext({
-  planPath, review, prepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, loadOriginal,
+  planPath, review, prepared: fullPrepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, loadOriginal,
   signal, guard, endMs, saveEvidence, keychainHelper, expectedProtectedState,
 }) {
   const { plan } = review
+  const { batchAssetIds } = plan
+  const prepared = batchAssetIds ? projectFamilyPhotoBatch(fullPrepared, batchAssetIds) : fullPrepared
   const scope = { environment: 'production', slug: plan.slug, locale: plan.locale, bucket: plan.bucket,
     accountId: plan.accountId, target: { projectRef: 'iujasyrvypdcmkmorcud', database: 'postgres', schema: 'public' } }
   assert.equal(plan.target, 'iujasyrvypdcmkmorcud/postgres/public')
@@ -92,6 +98,7 @@ export async function bindFamilyPhotoProductionContext({
   expires('parent')
   const binding = familyPhotoObservationBinding({ prepared, registry, scope })
   const roster = new Map(familyPhotoWriterBatches(review).map(batch => [batch.assetId, batch]))
+  const createMedia = new Set(plan.entries.filter(entry => entry.existingMediaId == null).map(entry => entry.assetId))
   const issued = new Set()
   const originId = plan.evidence.originPlanId
   let before
@@ -107,14 +114,14 @@ export async function bindFamilyPhotoProductionContext({
     planPath, registry, loadOriginal, writer, reader, readerCredentials,
     async observeCurrent() {
       assert(!before, 'BLOCK: repeated baseline observation')
-      const image = await capturePhotoCreateBeforeImage({ prepared, registry, scope }, {
-        observeObjects: () => observeFamilyPhotoAbsence({ prepared, binding, credentials: readerCredentials, guard, signal }),
+      const image = await capturePhotoCreateBeforeImage({ prepared, registry, scope, batchAssetIds }, {
+        observeObjects: () => observeFamilyPhotoAbsence({ prepared, binding, credentials: readerCredentials, guard, signal, allowMatches: Boolean(batchAssetIds) }),
         observeMedia: () => capture([]),
         saveObservation: observation => saveEvidence('before.json', observation),
       })
       before = image.media
       assert.deepEqual(before.protectedState, expectedProtectedState, 'BLOCK: protected before-image drift')
-      return buildFamilyPhotoCreateReview({ prepared, registry, scope, sourceMarkdown, sourceSha256: plan.evidence.sourceSha256,
+      return buildFamilyPhotoCreateReview({ prepared: fullPrepared, batchAssetIds, registry, scope, sourceMarkdown, sourceSha256: plan.evidence.sourceSha256,
         current: { status: 'PASS', rollback: before.rollback, target: plan.target, slug: plan.slug, locale: plan.locale,
           ownerCount: 0, versionCount: 0, originPlanId: originId, originPlanSlug, receiptSha256: sha(JSON.stringify(before)) },
         mediaSnapshot: before, objectSnapshot: image.objects })
@@ -134,7 +141,7 @@ export async function bindFamilyPhotoProductionContext({
     },
     async verifyPreservation(receipts) {
       assert(before && receipts.length === roster.size)
-      const ids = receipts.map(({ mediaId }) => mediaId)
+      const ids = receipts.filter(({ assetId }) => createMedia.has(assetId)).map(({ mediaId }) => mediaId)
       const after = await capture(ids)
       const result = familyPhotoPreservationReadback({ prepared, registry, scope, before, after, receipts })
       await saveEvidence('after.json', { media: after, preservation: result })

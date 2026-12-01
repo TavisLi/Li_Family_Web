@@ -6,6 +6,7 @@ import { observeFamilyPhotoObjects } from './travel-memory-family-photo-object-r
 import { familyPhotoIntakeAdapter } from './travel-memory-family-photo-intake.mjs'
 import { familyPhotoPayloadClient } from './travel-memory-family-photo-payload-io.mjs'
 import { boundFamilyPhotoR2 } from './travel-memory-family-photo-r2-io.mjs'
+import { familyPhotoWrites } from './travel-memory-family-photo-reconcile.mjs'
 import { familyPhotoWriterBatches, familyPhotoWriterLimits } from './travel-memory-family-photo-writer.mjs'
 
 const accountId = '4c01c77e704e10d493bdc1912bb12076'
@@ -46,13 +47,13 @@ export async function familyPhotoProductionAdapter({ review, writer, reader, rea
   assert(writer.id !== reader.id && writer.session !== reader.session)
   const batches = familyPhotoWriterBatches(review)
   const entries = review.plan.entries
-  const objects = entries.flatMap(entry => entry.objects)
-  const byKey = new Map(batches.flatMap((batch, index) => batch.keys.map(key => [key, { batch, objects: entries[index].objects }])))
+  const objects = entries.flatMap(familyPhotoWrites)
+  const byKey = new Map(batches.flatMap((batch, index) => batch.keys.map(key => [key, { batch, objects: familyPhotoWrites(entries[index]) }])))
 
   const payload = await familyPhotoPayloadClient({ session: writer.session, role: 'admin', expectedId: writer.id, guard, signal, minimumExpiryMs: endMs })
   const readPayload = await familyPhotoPayloadClient({ session: reader.session, role: 'family', expectedId: reader.id, guard, signal, minimumExpiryMs: endMs })
   const readClient = new S3Client({ ...options, credentials: readerCredentials })
-  const readStorage = await boundFamilyPhotoR2({ storage: readClient, accountId, bucket, objects, phase: 'readback', guard })
+  const readStorage = !objects.length ? { config: readClient.config, async send() { throw new Error('BLOCK: no object readback keys') } } : await boundFamilyPhotoR2({ storage: readClient, accountId, bucket, objects, phase: 'readback', guard, retryReads: Boolean(review.plan.batchAssetIds) })
   const attempted = new Set()
   let active
   const writeStorage = { config: { maxAttempts: async () => 1 }, async send(command, sendOptions) {
@@ -75,21 +76,21 @@ export async function familyPhotoProductionAdapter({ review, writer, reader, rea
   } }
   const adapter = await familyPhotoIntakeAdapter({ bucket, writeStorage, readStorage, payload, readPayload, guard, signal,
     actors: { writer: payload.actor, reader: readPayload.actor } })
-  return { adapter, close() { active?.storage.destroy(); readClient.destroy() } }
+  return { adapter, readCounters: () => readStorage.counters?.(), close() { active?.storage.destroy(); readClient.destroy() } }
 }
 
-export async function observeFamilyPhotoAbsence({ prepared, binding, credentials, guard, signal }) {
+export async function observeFamilyPhotoAbsence({ prepared, binding, credentials, guard, signal, allowMatches = false }) {
   const entries = prepared.entries.map(({ assetId }) => ({ assetId, objects: [] }))
   const byAsset = new Map(entries.map(entry => [entry.assetId, entry]))
   const sdk = new S3Client({ ...options, credentials })
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(60 * 60 * 1000)])
   try {
     const storage = await boundFamilyPhotoR2({
-      storage: sdk, accountId, bucket, objects: prepared.entries.flatMap(entry => entry.objects), phase: 'absence', guard,
+      storage: sdk, accountId, bucket, objects: prepared.entries.flatMap(entry => entry.objects), phase: allowMatches ? 'readback' : 'absence', guard, retryReads: allowMatches,
     })
     await observeFamilyPhotoObjects({ storage, bucket, entries: prepared.entries, guard, signal: timeout,
       saveObservation(assetId, observation) {
-        assert.equal(observation.state, 'ABSENT_CONFIRMED', 'BLOCK: R2 baseline changed')
+        if (!allowMatches) assert.equal(observation.state, 'ABSENT_CONFIRMED', 'BLOCK: R2 baseline changed')
         byAsset.get(assetId).objects.push(observation)
       },
     })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
@@ -17,7 +17,8 @@ test('Keychain handoff is fixed to the role service, checks the digest and clear
   const options = { kind: 'family', caseId: 'TA-MEM-REAL-001', account: 'tien-hsinglee', digest: hash(session), signal: new AbortController().signal,
     async read(file, args, options) {
       assert.equal(file, '/usr/bin/security')
-      assert.deepEqual(args, ['find-generic-password', '-a', 'tien-hsinglee', '-s', 'TA-MEM-REAL-001:payload-family', '-w'])
+      assert.deepEqual(args, ['find-generic-password', '-a', 'tien-hsinglee', '-s', 'TA-MEM-REAL-001:payload-family', '-w',
+      path.join(homedir(), 'Library/Keychains/login.keychain-db')])
       assert.equal(options.maxBuffer, 8192)
       return { stdout }
     },
@@ -28,6 +29,9 @@ test('Keychain handoff is fixed to the role service, checks the digest and clear
   await assert.rejects(readFamilyPhotoKeychain({ ...options, digest: hash('other'), read: async () => ({ stdout: mismatched }) }),
     /scoped Keychain handoff failed/)
   assert(mismatched.every(byte => byte === 0))
+  await assert.rejects(readFamilyPhotoKeychain({ ...options, async read() {
+    throw Object.assign(new Error('fixture timeout'), { killed: true })
+  } }), { keychainStage: 'family', keychainResult: 'TIMEOUT' })
 })
 
 test('R2 reads require the exact bound helper and never fall back to security', async t => {

@@ -57,6 +57,25 @@ test('R2 readback charges excess bytes and fails before returning them to the ve
   assert.equal(io.counters().responseBytes, bytes.length + 1)
 })
 
+test('batch readback retries only settled transient reads within the same exact key', async () => {
+  let attempts = 0
+  const storage = new S3Client({ endpoint: 'https://' + accountId + '.r2.cloudflarestorage.com', region: 'auto',
+    credentials: { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' }, forcePathStyle: true, maxAttempts: 1,
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    requestHandler: { async handle(request) {
+      assert.equal(request.path, '/' + bucket + '/' + key)
+      if (++attempts === 1) throw Object.assign(new Error('connection lost'), { code: 'ECONNRESET' })
+      return { response: { statusCode: 200, headers: {}, body: Readable.from([bytes]) } }
+    } },
+  })
+  const io = await boundFamilyPhotoR2({ storage, accountId, bucket, objects, phase: 'readback', guard, retryReads: true })
+  const command = new GetObjectCommand({ Bucket: bucket, Key: key })
+  const response = await io.send(command)
+  assert.deepEqual(Buffer.from(await response.Body.transformToByteArray()), bytes)
+  await assert.rejects(io.send(command), /repeated/)
+  assert.deepEqual(io.counters(), { requests: 2, sentBytes: 0, responseBytes: bytes.length, readRetries: 1 })
+})
+
 test('authenticated Payload roles stay distinct, reject override and cap raw response bodies', async () => {
   const requests = []
   const config = { session: 'synthetic.session.value', expectedId: 7, signal, guard }

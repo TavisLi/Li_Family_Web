@@ -3,6 +3,8 @@ import { createHash, createHmac } from 'node:crypto'
 
 import { familyPhotoObjectKey, familyPhotoVariants, isFamilyAssetKey } from '../payload/family-media.ts'
 
+import { familyPhotoWrites } from './travel-memory-family-photo-reconcile.mjs'
+
 export const familyPhotoWriterLimits = Object.freeze({
   assets: 842,
   keys: 3368,
@@ -20,10 +22,18 @@ export function familyPhotoWriterBatches(review) {
   assert.equal(review.status, 'READY_FOR_REVIEW')
   assert.equal(plan.mode, 'family-photo-create')
   assert.equal(plan.environment, 'production')
-  assert.deepEqual(counts, { BLOCK_CONFLICT: 0, UNKNOWN: 0, REUSE_MEDIA: 0, REVIEW_CREATE: 842, REVIEW_RECOVERY: 0 })
-  assert.deepEqual(limits, { mediaCreates: 842, storagePuts: 3368, uploadBytes: 1500269357 })
-  assert.equal(plan.entries.length, familyPhotoWriterLimits.assets)
-  const batches = plan.entries.map(({ assetId, objects }) => {
+  if (plan.batchAssetIds) {
+    assert.deepEqual(plan.batchAssetIds, plan.entries.map(entry => entry.assetId))
+    assert(plan.entries.length > 0 && plan.entries.length <= familyPhotoWriterLimits.assets)
+    assert.equal(counts.BLOCK_CONFLICT + counts.UNKNOWN, 0)
+    assert.equal(counts.REVIEW_CREATE + counts.REVIEW_RECOVERY + counts.REUSE_MEDIA, plan.entries.length)
+  } else {
+    assert.deepEqual(counts, { BLOCK_CONFLICT: 0, UNKNOWN: 0, REUSE_MEDIA: 0, REVIEW_CREATE: 842, REVIEW_RECOVERY: 0 })
+    assert.deepEqual(limits, { mediaCreates: 842, storagePuts: 3368, uploadBytes: 1500269357 })
+    assert.equal(plan.entries.length, familyPhotoWriterLimits.assets)
+  }
+  const batches = plan.entries.map(entry => {
+    const { assetId, objects } = entry
     const key = assetId.slice(7)
     assert(assetId.startsWith('sha256:') && isFamilyAssetKey(key))
     assert.deepEqual(objects.map(({ variant }) => variant), familyPhotoVariants)
@@ -34,12 +44,25 @@ export function familyPhotoWriterBatches(review) {
       return object.key
     })
     assert.equal(objects[0].sha256, key)
-    return Object.freeze({ assetId, keys: Object.freeze(keys), bytes: objects.reduce((sum, object) => sum + object.bytes, 0) })
+    const writes = familyPhotoWrites(entry)
+    const writeKeys = writes.map(object => object.key)
+    if (plan.batchAssetIds) {
+      assert.deepEqual(entry.missingKeys, writeKeys)
+      assert(entry.existingMediaId === null || Number.isSafeInteger(entry.existingMediaId) && entry.existingMediaId > 0)
+    } else {
+      assert(entry.missingKeys === undefined && entry.existingMediaId === undefined)
+      assert.deepEqual(keys, writeKeys)
+    }
+    return Object.freeze({ assetId, keys: Object.freeze(writeKeys), bytes: writes.reduce((sum, object) => sum + object.bytes, 0) })
   })
-  const keys = batches.flatMap((batch) => batch.keys)
-  assert.equal(new Set(keys).size, familyPhotoWriterLimits.keys)
-  assert.equal(batches.reduce((sum, batch) => sum + batch.bytes, 0), familyPhotoWriterLimits.bytes)
-  assert.deepEqual(writerScope, { accountId: plan.accountId, bucket: plan.bucket, actions: ['PutObject'], objectPaths: keys })
+  const keys = batches.flatMap(batch => batch.keys)
+  assert.equal(new Set(batches.map(batch => batch.assetId)).size, batches.length)
+  assert.equal(new Set(keys).size, keys.length)
+  assert.equal(keys.length, limits.storagePuts)
+  assert.equal(batches.reduce((sum, batch) => sum + batch.bytes, 0), limits.uploadBytes)
+  assert.equal(limits.mediaCreates, plan.entries.filter(entry => entry.existingMediaId == null).length)
+  assert(keys.length <= familyPhotoWriterLimits.keys && limits.uploadBytes <= familyPhotoWriterLimits.bytes)
+  assert.deepEqual(writerScope, keys.length ? { accountId: plan.accountId, bucket: plan.bucket, actions: ['PutObject'], objectPaths: keys } : null)
   return Object.freeze(batches)
 }
 
@@ -56,7 +79,9 @@ export function signFamilyPhotoWriter({ accountId, bucket, batch, parent, issued
   assert(exp - issuedAt > familyPhotoWriterLimits.requestMs / 1000, 'BLOCK: insufficient credential lifetime')
   const key = batch.assetId.slice(7)
   assert(batch.assetId.startsWith('sha256:') && isFamilyAssetKey(key))
-  assert.deepEqual([...batch.keys], familyPhotoVariants.map((variant) => familyPhotoObjectKey(key, variant)))
+  const allowed = familyPhotoVariants.map(variant => familyPhotoObjectKey(key, variant))
+  assert(batch.keys.length > 0)
+  assert.deepEqual([...batch.keys], allowed.filter(objectKey => batch.keys.includes(objectKey)))
   const claims = { sub: accountId, iss: parent.accessKeyId, aud: `${accountId}.r2.cloudflarestorage.com`,
     iat: issuedAt, exp, bucket, actions: ['PutObject'], paths: { prefixPaths: [], objectPaths: batch.keys } }
   const unsigned = `${json64({ alg: 'HS256', typ: 'JWT' })}.${json64(claims)}`
@@ -82,5 +107,6 @@ export async function verifyFamilyPhotoWriterBaseline(approved, observeCurrent) 
   for (const key of ['originPlanId', 'sourceSha256', 'registrySha256']) {
     assert.equal(observedPlan.evidence[key], approvedPlan.evidence[key], 'BLOCK: Production baseline drift')
   }
+  assert.deepEqual(observedPlan.batchAssetIds, approvedPlan.batchAssetIds, 'BLOCK: Production batch drift')
   assert.deepEqual(observedPlan.entries, approvedPlan.entries, 'BLOCK: Production roster drift')
 }
