@@ -125,3 +125,30 @@ test('handoff rejects other cases, different rosters, blocked reviews and unknow
     await assert.rejects(verifyFamilyPhotoHandoffEvidence(root, preparation, scope), undefined, scenario)
   }
 })
+
+test('reconciliation evidence can be copied to a new checkout without changing its recorded plan', async t => {
+  const { root, preparation } = await setup(t)
+  const planPath = path.join(root, preparation.reconciliationPlan.path)
+  const receiptPath = path.join(root, preparation.reconciliation.path)
+  const plan = JSON.parse(await readFile(planPath))
+  const previous = '/private/tmp/previous-photo-checkout'
+  for (const key of ['prepared', 'registry']) {
+    const prior = plan[key]
+    const recorded = path.join(previous, path.relative(root, prior))
+    plan.files.find(item => item.file === prior).file = recorded
+    plan[key] = recorded
+  }
+  plan.checkout = previous
+  const planBytes = JSON.stringify(plan)
+  await writeFile(planPath, planBytes)
+  preparation.reconciliationPlan.sha256 = sha(planBytes)
+  const receipt = JSON.parse(await readFile(receiptPath))
+  receipt.planSha256 = preparation.reconciliationPlan.sha256
+  const receiptBytes = JSON.stringify(receipt)
+  await writeFile(receiptPath, receiptBytes)
+  preparation.reconciliation.sha256 = sha(receiptBytes)
+  await verifyFamilyPhotoHandoffEvidence(root, preparation, scope)
+  const copied = path.join(root, path.relative(previous, plan.prepared))
+  await writeFile(copied, '{}')
+  await assert.rejects(verifyFamilyPhotoHandoffEvidence(root, preparation, scope), /reconciliation input changed/)
+})
