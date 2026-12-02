@@ -31,6 +31,14 @@ At handoff and again at launch, calculate each credential's remaining lifetime a
 
 The seven-day default does not change historical sealed packets or receipts. The packet producer must enforce the default for new media manifests and provide an explicit, reviewable override when a shorter or longer window is justified.
 
+## Scoped Media progress policy
+
+For large Media imports, the project direction is one Human decision for a fixed roster, with execution split into batches. The decision records the case, Production target, roster digest, allowed read and create operations, aggregate asset, object and byte limits, expiry, revocation, and stop conditions. Each batch manifest retains its own exact scope and cites the same decision only when the runner can verify that its scope is a subset, the remaining budget covers it, and the decision is still valid. A change to those boundaries requires a fresh decision.
+
+Size batches by measured reconciliation, upload and independent read-back time plus startup and shutdown margin within the shortest remaining credential lifetime. Record request, byte, time and concurrency limits. For repeatable imports, prefer an expiring, revocable import identity that can act only on the approved scope and supports independent read-back. Enable unattended execution only after the identity and runner pass isolated tests for scope enforcement, expiry, interruption and resume. Until then use the current manifest admission rules.
+
+Persist write intent, per-asset read-back receipts and aggregate usage. Resume with fresh scoped reconciliation, reuse verified receipts when their bindings still match, and repair only confirmed gaps under the same decision. An unresolved write, privacy drift, or exceeded budget stops the affected work. A read failure may be retried only within its bound and without repeating an uncertain write. A stop receipt records the failing prewrite stage and a sanitized reason so recovery can target the failed check.
+
 ## Payload Keychain handoff continuity
 
 Before any new Admin/Family Payload login, inspect the exact login Keychain file used by the handoff helper and both exact service/account pairs. Record only item presence, role, expiry, and a digest comparison; never expose session bytes. Reuse a present session only when its role, identity, scope, digest, and remaining lifetime satisfy the newly admitted run.

@@ -72,6 +72,8 @@ R2 觀測可由已批准的讀取入口呼叫 `observeFamilyPhotoObjects`。呼�
 
 ### 固定批次執行順序與期限
 
+大批匯入依 [#105 分批治理](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#scoped-media-progress-policy) 準備一份固定名冊與總預算。執行器能驗證子批次受同一決策涵蓋後，分批沿用該決策。每批按對帳、上傳及獨立讀回實測時間和憑證剩餘期限切分，逐張保存讀回收據及總額使用量。重啟先對帳並沿用仍相符的收據。只補已確認缺件，結果不明的寫入先停止。無人值守須先驗證專用匯入身分與續跑控制。
+
 每批依 #105 [執行契約](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#exact-production-media-approval-window) 完成當期唯讀對帳、恢復判定、精確清單、before-image、Writer 上限、已審 commit 的 CI 與其餘離線輸入，再申請憑證交接。兩種交接計畫共用 `preparation`。`commit` 是已審 SHA，`ci` 是已保存的 GitHub CI workflow run JSON，`reconciliationPlan` 與 `reconciliation` 分別指向對帳計畫與 PASS 收據，`inputs` 按 [核驗工具](../../../src/scripts/family-photo-handoff-evidence.mjs) 的檔名列出離線輸入。各檔案參照均為 `{path, sha256}`，路徑相對於 repo 且在私有 staging 內。入口在開表單與登入／寫入鑰匙圈前重新核對。有漂移或 UNKNOWN 即停。
 
 交接批准預設有效七天且只允許一次，表單開啟後最多 30 分鐘。交接成功後讀回角色並核對期限，確認憑證覆蓋執行時間及啟停緩衝，再以同一組證據指紋封存正式封包，申請獨立的 Production media 批准。

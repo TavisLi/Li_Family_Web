@@ -89,6 +89,11 @@ export async function runFamilyPhotoProductionWorker({ root, directory, expected
       mutationIntent ? 'FAMILY_PHOTO_STOP_AFTER_INTENT' : 'FAMILY_PHOTO_STOP_BEFORE_INTENT')
     const keychainError = error instanceof FamilyPhotoWriteError ? error.cause : error
     if (error instanceof FamilyPhotoWriteError) receipt.objectWriteFailure = error.diagnostic
+    const failure = error?.beforeImageFailure
+    if (['r2-observation', 'media-observation', 'save-evidence'].includes(failure?.stage) &&
+        ['RUN_ABORTED', 'TIMEOUT', 'CHECK_FAILED', 'UNAVAILABLE'].includes(failure?.reason)) {
+      receipt.beforeImageFailure = { stage: failure.stage, reason: failure.reason }
+    }
     if (['admin', 'family', 'reader', 'parent'].includes(keychainError?.keychainStage) &&
         ['TIMEOUT', 'UNAVAILABLE'].includes(keychainError?.keychainResult)) {
       receipt.keychain = { stage: keychainError.keychainStage, result: keychainError.keychainResult }

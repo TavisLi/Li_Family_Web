@@ -60,6 +60,18 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
 }
 
 // The sealed entry binds the CA/pg factory, scope and handoff receipts before calling this.
+export async function observeFamilyPhotoBeforeImageStage(stage, signal, operation) {
+  try {
+    return await operation()
+  } catch (error) {
+    const reason = signal.aborted ? 'RUN_ABORTED'
+      : error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT' ? 'TIMEOUT'
+      : error?.name === 'AssertionError' ? 'CHECK_FAILED' : 'UNAVAILABLE'
+    throw Object.assign(new Error('BLOCK: before-image observation failed', { cause: error }),
+      { beforeImageFailure: { stage, reason } })
+  }
+}
+
 export async function bindFamilyPhotoProductionContext({
   planPath, review, prepared: fullPrepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, loadOriginal,
   signal, guard, endMs, saveEvidence, keychainHelper, expectedProtectedState,
@@ -103,6 +115,7 @@ export async function bindFamilyPhotoProductionContext({
   const originId = plan.evidence.originPlanId
   let before
   let parent
+  const observe = (stage, operation) => observeFamilyPhotoBeforeImageStage(stage, signal, operation)
   const capture = async addedIds => {
     guard()
     const snapshot = await readFamilyMediaSnapshot({ ...await makeDb(), prepared, registry, binding, authorize: guard, signal,
@@ -115,9 +128,10 @@ export async function bindFamilyPhotoProductionContext({
     async observeCurrent() {
       assert(!before, 'BLOCK: repeated baseline observation')
       const image = await capturePhotoCreateBeforeImage({ prepared, registry, scope, batchAssetIds }, {
-        observeObjects: () => observeFamilyPhotoAbsence({ prepared, binding, credentials: readerCredentials, guard, signal, allowMatches: Boolean(batchAssetIds) }),
-        observeMedia: () => capture([]),
-        saveObservation: observation => saveEvidence('before.json', observation),
+        observeObjects: () => observe('r2-observation', () =>
+          observeFamilyPhotoAbsence({ prepared, binding, credentials: readerCredentials, guard, signal, allowMatches: Boolean(batchAssetIds) })),
+        observeMedia: () => observe('media-observation', () => capture([])),
+        saveObservation: observation => observe('save-evidence', () => saveEvidence('before.json', observation)),
       })
       before = image.media
       assert.deepEqual(before.protectedState, expectedProtectedState, 'BLOCK: protected before-image drift')
