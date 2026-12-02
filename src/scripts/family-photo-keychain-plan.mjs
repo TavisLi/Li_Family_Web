@@ -5,17 +5,20 @@ import { createReadStream } from 'node:fs'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyFamilyPhotoHandoffEvidence } from './family-photo-handoff-evidence.mjs'
 import { validateHandoffScope } from './family-photo-keychain-scope.mjs'
 
 // Prepare only. This command never reads credentials or contacts a provider.
-const [packet, scopeFile, ...rest] = process.argv.slice(2)
-assert(path.isAbsolute(packet ?? '') && path.isAbsolute(scopeFile ?? '') && rest.length === 0)
+const [packet, scopeFile, preparationFile, ...rest] = process.argv.slice(2)
+assert(path.isAbsolute(packet ?? '') && path.isAbsolute(scopeFile ?? '') && path.isAbsolute(preparationFile ?? '') && rest.length === 0)
 const root = await realpath(packet), stat = await lstat(root)
 assert(stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0)
 const identity = await lstat(root, { bigint: true })
 const scripts = path.dirname(fileURLToPath(import.meta.url))
 const hashFile = async file => { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest('hex') }
 const scope = validateHandoffScope(JSON.parse(await readFile(scopeFile)))
+const preparation = JSON.parse(await readFile(preparationFile))
+await verifyFamilyPhotoHandoffEvidence(path.resolve(scripts, '../..'), preparation)
 assert.equal(process.platform, 'darwin', 'BLOCK: trusted Keychain build requires macOS')
 const executable = path.join(root, 'keychain-helper')
 const helperSource = path.join(scripts, 'travel-memory-family-photo-keychain.swift')
@@ -45,6 +48,8 @@ const sources = { 'family-photo-keychain-handoff.mjs': path.join(scripts, 'famil
   'family-photo-keychain-plan.mjs': path.join(scripts, 'family-photo-keychain-plan.mjs'),
   'family-photo-keychain-form.mjs': path.join(scripts, 'family-photo-keychain-form.mjs'),
   'family-photo-keychain-scope.mjs': path.join(scripts, 'family-photo-keychain-scope.mjs'),
+  'family-photo-handoff-evidence.mjs': path.join(scripts, 'family-photo-handoff-evidence.mjs'),
+  'run-contract.mjs': path.join(scripts, 'run-contract.mjs'),
   'travel-memory-family-photo-keychain.swift': path.join(scripts, 'travel-memory-family-photo-keychain.swift'),
   'keychain-helper': path.join(root, 'keychain-helper') }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -52,7 +57,7 @@ const files = Object.fromEntries(await Promise.all(Object.entries(sources).map(a
 const plan = { packetPath: root, packetIdentity: { device: identity.dev.toString(), inode: identity.ino.toString() },
   scope, roles: ['parent', 'reader'], permissions: ['Object Read & Write', 'Object Read only'],
   maxLifetimeHours: 24, maxHandoffMinutes: 30, s3Requests: 0,
-  compilerPath, sdkPath, compilerSha256: compilerBefore, files }
+  compilerPath, sdkPath, compilerSha256: compilerBefore, files, preparation }
 const bytes = Buffer.from(JSON.stringify(plan, null, 2) + '\n')
 await writeFile(path.join(root, 'handoff-plan.json'), bytes, { flag: 'wx', mode: 0o600 })
 console.log(JSON.stringify({ status: 'PREPARED_OFFLINE', planSha256: sha(bytes) }))

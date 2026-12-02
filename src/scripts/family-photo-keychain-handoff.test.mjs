@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { validateHandoffScope } from './family-photo-keychain-scope.mjs'
+import { fixtureHandoffEvidence, initHandoffFixtureRepo } from './fixtures/family-photo-handoff-evidence.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -16,25 +17,33 @@ test('scope rejects malformed identifiers and unexpected fields', () => {
     { ...valid, accountId: 'invalid' }, { ...valid, extra: true }]) assert.throws(() => validateHandoffScope(invalid))
 })
 test('the plan generator never accepts a pre-existing helper', async () => {
-  const folder = `/tmp/family-photo-untrusted-${randomBytes(8).toString('hex')}`
+  const root = path.resolve(here, '../..')
+  const staging = path.join(root, '.travel-media-staging')
+  await mkdir(staging, { recursive: true, mode: 0o700 })
+  const evidence = await mkdtemp(path.join(staging, 'untrusted-helper-test-'))
+  const folder = path.join(evidence, 'packet')
   await mkdir(folder, { mode: 0o700 })
   try {
     const scope = { caseId: 'SYNTHETIC-A', accountId: '1'.repeat(32), bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
     await writeFile(path.join(folder, 'scope.json'), JSON.stringify(scope))
     await writeFile(path.join(folder, 'keychain-helper'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+    const preparation = path.join(folder, 'preparation.json')
+    await writeFile(preparation, JSON.stringify(await fixtureHandoffEvidence(root, evidence)))
     const result = spawnSync(process.execPath, [path.join(here, 'family-photo-keychain-plan.mjs'), folder,
-      path.join(folder, 'scope.json')], { stdio: 'ignore', timeout: 5000 })
+      path.join(folder, 'scope.json'), preparation], { stdio: 'ignore', timeout: 10000 })
     assert.equal(result.status, 1)
     await assert.rejects(readFile(path.join(folder, 'handoff-plan.json')), { code: 'ENOENT' })
-  } finally { await rm(folder, { recursive: true, force: true }) }
+  } finally { await rm(evidence, { recursive: true, force: true }) }
 })
 test('two cases use one handoff while rejecting crossed scope and approval', { timeout: 15000 }, async () => {
-  const dir = `/tmp/family-photo-fixture-${randomBytes(8).toString('hex')}`, scripts = path.join(dir, 'scripts')
+  const dir = `/tmp/family-photo-fixture-${randomBytes(8).toString('hex')}`, scripts = path.join(dir, 'src/scripts')
   await mkdir(scripts, { recursive: true, mode: 0o700 })
   try {
     const names = ['family-photo-keychain-handoff.mjs', 'family-photo-keychain-plan.mjs', 'family-photo-keychain-form.mjs',
-      'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift']
+      'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift', 'family-photo-handoff-evidence.mjs', 'run-contract.mjs']
     for (const name of names) await cp(path.join(here, name), path.join(scripts, name))
+    initHandoffFixtureRepo(dir)
+    const preparation = await fixtureHandoffEvidence(dir, path.join(dir, '.travel-media-staging', 'evidence'))
     async function packet(label, drops = false, lifetimeMs = 60000, mutateAfterWrite = '', mutateDuringRead = '') {
       const folder = path.join(dir, label); await mkdir(folder, { mode: 0o700 })
       const changes = { delete: 'rm "$0"', change: 'printf "\\n# changed\\n" >> "$0"',
@@ -56,7 +65,7 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       const plan = Buffer.from(JSON.stringify({ packetPath: await realpath(folder),
         packetIdentity: { device: identity.dev.toString(), inode: identity.ino.toString() }, scope, roles: ['parent', 'reader'],
         permissions: ['Object Read & Write', 'Object Read only'], maxLifetimeHours: 24, maxHandoffMinutes: 30,
-        s3Requests: 0, compilerPath: '/Library/Developer/fixture/swiftc', compilerSha256: 'f'.repeat(64), files }))
+        s3Requests: 0, compilerPath: '/Library/Developer/fixture/swiftc', compilerSha256: 'f'.repeat(64), files, preparation }))
       const planSha = hash(plan); await writeFile(path.join(folder, 'handoff-plan.json'), plan)
       const approval = Buffer.from(JSON.stringify({ action: 'r2-credential-handoff', planSha256: planSha, decision: `fixture ${planSha}`,
         revoked: false, maxAttempts: 1, validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + lifetimeMs).toISOString() }))
@@ -114,6 +123,22 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
     const outsideApprovalWindow = run(tooLong)
     assert.equal(await new Promise(resolve => outsideApprovalWindow.once('close', resolve)), 1)
     await assert.rejects(readdir(path.join(tooLong.folder, 'handoff-attempt-01')))
+    const drift = await packet('EVIDENCE-DRIFT')
+    const childWithDrift = run(drift)
+    const driftExit = new Promise(resolve => childWithDrift.once('close', resolve))
+    const beforePath = path.join(dir, preparation.inputs['before.json'].path)
+    const original = await readFile(beforePath)
+    for await (const line of createInterface({ input: childWithDrift.stdout })) {
+      const { url } = JSON.parse(line)
+      if (!url) continue
+      await writeFile(beforePath, '{}')
+      const body = new URLSearchParams({ accessKeyId: 'a'.repeat(32), secretAccessKey: 'b'.repeat(64) })
+      assert.equal((await fetch(url, { method: 'POST', headers: { origin: new URL(url).origin }, body })).status, 400)
+    }
+    assert.equal(await driftExit, 1)
+    assert.equal(JSON.parse(await readFile(path.join(drift.folder, 'handoff-attempt-01', 'parent.json'))).status, 'BLOCK')
+    assert((await readdir(drift.folder)).every(name => !name.startsWith('keychain-helper.')))
+    await writeFile(beforePath, original)
     const drop = await packet('DROP', true), child = run(drop), closed = new Promise(resolve => child.once('close', resolve))
     for await (const line of createInterface({ input: child.stdout })) {
       const record = JSON.parse(line); if (!record.url) continue

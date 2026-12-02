@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyFamilyPhotoHandoffEvidence } from './family-photo-handoff-evidence.mjs'
 
 const scripts = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -36,6 +37,8 @@ try {
     'family-photo-keychain-plan.mjs': path.join(scripts, 'family-photo-keychain-plan.mjs'),
     'family-photo-keychain-form.mjs': path.join(scripts, 'family-photo-keychain-form.mjs'),
     'family-photo-keychain-scope.mjs': path.join(scripts, 'family-photo-keychain-scope.mjs'),
+    'family-photo-handoff-evidence.mjs': path.join(scripts, 'family-photo-handoff-evidence.mjs'),
+    'run-contract.mjs': path.join(scripts, 'run-contract.mjs'),
     'travel-memory-family-photo-keychain.swift': path.join(scripts, 'travel-memory-family-photo-keychain.swift'),
     'keychain-helper': path.join(root, 'keychain-helper') }
   for (const [name, file] of Object.entries(sources)) {
@@ -51,6 +54,8 @@ try {
     assert.equal(sha(await readFile(sources['keychain-helper'])), plan.files['keychain-helper'],
       'BLOCK: Keychain helper changed')
   }
+  const verifyPreparation = () => verifyFamilyPhotoHandoffEvidence(path.resolve(scripts, '../..'), plan.preparation)
+  await verifyPreparation()
   const { validateHandoffScope, handoffScopeFingerprint } = await import('./family-photo-keychain-scope.mjs')
   const scope = validateHandoffScope(plan.scope)
   const scopeFingerprint = handoffScopeFingerprint(scope)
@@ -77,6 +82,7 @@ try {
     handoffStop = Math.min(stop, Date.now() + plan.maxHandoffMinutes * 60 * 1000)
     let parentDigest
     for (const role of plan.roles) {
+      await verifyPreparation()
       await authorize()
       let saved = false, writeStarted = false, savedIdentityDigest
       const { server, route } = makeHandoff({ timeoutMs: Math.max(1, handoffStop - Date.now()), async save(value) {
@@ -85,6 +91,7 @@ try {
         if (role === 'reader') assert.notEqual(identity, parentDigest, 'BLOCK: credentials must differ')
         const input = Buffer.from(JSON.stringify(value))
         try {
+          await verifyPreparation()
           await verifyDispatchIntegrity()
           await authorize()
           writeStarted = true

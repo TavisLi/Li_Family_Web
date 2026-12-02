@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fixtureHandoffEvidence } from './fixtures/family-photo-handoff-evidence.mjs'
 
 test('isolated Keychain keeps credentials from two synthetic cases separate', { skip: process.platform !== 'darwin', timeout: 75000 }, async () => {
   const base = '/private/tmp/ta-mem-r2-handoff-prep/'
@@ -47,14 +48,20 @@ test('trusted macOS plan builds and inspects two separate synthetic scopes', { s
   await mkdir(base, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(path.join(base, 'plans-'))
   const scripts = path.dirname(fileURLToPath(import.meta.url))
+  const root = path.resolve(scripts, '../..')
+  const staging = path.join(root, '.travel-media-staging')
+  await mkdir(staging, { recursive: true, mode: 0o700 })
+  const evidence = await mkdtemp(path.join(staging, 'macos-handoff-test-'))
   try {
     const hashes = []
+    const preparation = path.join(evidence, 'preparation.json')
+    await writeFile(preparation, JSON.stringify(await fixtureHandoffEvidence(root, evidence)))
     for (const label of ['A', 'B']) {
       const packet = path.join(dir, label); await mkdir(packet, { mode: 0o700 })
       const scope = { caseId: `SYNTHETIC-${label}`, accountId: (label === 'A' ? '1' : '2').repeat(32),
         bucket: `fixture-${label.toLowerCase()}-bucket`, keychainAccount: 'fixture-user' }
       const scopeFile = path.join(packet, 'scope.json'); await writeFile(scopeFile, JSON.stringify(scope))
-      const result = JSON.parse(execFileSync(process.execPath, [path.join(scripts, 'family-photo-keychain-plan.mjs'), packet, scopeFile],
+      const result = JSON.parse(execFileSync(process.execPath, [path.join(scripts, 'family-photo-keychain-plan.mjs'), packet, scopeFile, preparation],
         { encoding: 'utf8', timeout: 65000 }))
       assert.equal(result.status, 'PREPARED_OFFLINE'); hashes.push(result.planSha256)
       const plan = JSON.parse(await readFile(path.join(packet, 'handoff-plan.json')))
@@ -66,5 +73,8 @@ test('trusted macOS plan builds and inspects two separate synthetic scopes', { s
       assert.equal(inspected.status, 'PASS_OFFLINE')
     }
     assert.notEqual(hashes[0], hashes[1])
-  } finally { await rm(dir, { recursive: true, force: true }) }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+    await rm(evidence, { recursive: true, force: true })
+  }
 })

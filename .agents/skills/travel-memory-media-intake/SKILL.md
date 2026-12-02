@@ -72,6 +72,8 @@ R2 觀測可由已批准的讀取入口呼叫 `observeFamilyPhotoObjects`。呼�
 
 ### 固定批次執行順序與期限
 
-每批必須依 #105 [執行契約](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#exact-production-media-approval-window) 的順序：完成當期唯讀對帳、恢復判定、精確清單、before-image、sealed packet 與 CI；確認範圍和預算後，才申請憑證交接。交接批准預設有效七天且只允許一次，避免 Human 不在電腦旁時整包準備失效；這七天不延長登入憑證。開始交接時 Human 須可操作本機表單。交接成功後先讀回兩個角色並核對期限，確認每枚憑證都能覆蓋完整執行期限及啟停緩衝，再申請獨立的 Production media 批准並啟動。任何前置證據漂移或 UNKNOWN 都停止受影響步驟，不重送登入或寫入。
+每批依 #105 [執行契約](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#exact-production-media-approval-window) 完成當期唯讀對帳、恢復判定、精確清單、before-image、Writer 上限、已審 commit 的 CI 與其餘離線輸入，再申請憑證交接。兩種交接計畫共用 `preparation`。`commit` 是已審 SHA，`ci` 是已保存的 GitHub CI workflow run JSON，`reconciliationPlan` 與 `reconciliation` 分別指向對帳計畫與 PASS 收據，`inputs` 按 [核驗工具](../../../src/scripts/family-photo-handoff-evidence.mjs) 的檔名列出離線輸入。各檔案參照均為 `{path, sha256}`，路徑相對於 repo 且在私有 staging 內。入口在開表單與登入／寫入鑰匙圈前重新核對。有漂移或 UNKNOWN 即停。
 
-後續私人照片優先重用本機 Keychain 交接入口：每個 Memory 在本人持有、權限 0700 的私有封包中提供獨立的 `caseId`、Cloudflare `accountId`、單一 `bucket` 與 `keychainAccount` scope JSON，再執行 `node src/scripts/family-photo-keychain-plan.mjs <絕對封包路徑> <scope JSON 絕對路徑>`，由入口從已審來源編譯 helper 並綁定其 SHA。`family-photo-keychain-handoff.mjs --inspect <絕對封包路徑> <計畫SHA>` 只檢查本機檔案；`--serve` 須綁定本案獨立 Human 批准。封包路徑及每案 Keychain 名稱與 scope 綁定，複製封包不能重用批准；相同憑證不得跨案例或角色重用。鑰匙圈保留憑證識別摘要的 scope 綁定標記，不含憑證值。此入口不執行 S3 請求，成功交接不證明供應商實際權限，也不批准上傳；仍須核對單桶最小權限、期限、憑證來源與撤銷。
+交接批准預設有效七天且只允許一次，表單開啟後最多 30 分鐘。交接成功後讀回角色並核對期限，確認憑證覆蓋執行時間及啟停緩衝，再以同一組證據指紋封存正式封包，申請獨立的 Production media 批准。
+
+後續私人照片優先重用本機 Keychain 交接入口：每個 Memory 在本人持有、權限 0700 的私有封包中提供獨立的 `caseId`、Cloudflare `accountId`、單一 `bucket` 與 `keychainAccount` scope JSON，再執行 `node src/scripts/family-photo-keychain-plan.mjs <絕對封包路徑> <scope JSON 絕對路徑> <preparation JSON 絕對路徑>`，由入口從已審來源編譯 helper 並綁定其 SHA。R2 用 `family-photo-keychain-handoff.mjs`，Admin／Family 用 `payload-photo-handoff-local.mjs`。兩者的 `--inspect <絕對封包路徑> <計畫SHA>` 只核對本機檔案，`--serve` 另須本案獨立批准 SHA。Admin／Family 計畫指明 `packetPath` 並綁定入口指定的程式和私有 helper SHA。封存時將兩份計畫置於 writer 封包且沿用同一 `preparation`。封包路徑及每案 Keychain 名稱與 scope 綁定，複製封包不能重用批准。R2 入口不執行 S3 請求；實際單桶權限、期限、憑證來源與撤銷仍須核對。

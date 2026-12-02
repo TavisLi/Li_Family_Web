@@ -11,6 +11,7 @@ import { MetadataSocket } from './family-photo-metadata-socket.mjs'
 import { loadSelectCa } from './family-photo-select-ca.mjs'
 import { assertSelectClientConfig, prepareSelectDatabaseUri, selectConnectionConfig, selectTlsPeerEvidence } from './family-photo-select-tls.mjs'
 import { validateHandoffScope } from './family-photo-keychain-scope.mjs'
+import { handoffInputNames, verifyFamilyPhotoHandoffEvidence } from './family-photo-handoff-evidence.mjs'
 import { manifestHash, verifyManifestFiles } from './run-contract.mjs'
 import { exactFamilyMediaSelect, exactFamilyMediaVisibilitySelect } from './travel-memory-family-media-read.mjs'
 import { verifyPhotoCreateBeforeImage } from './travel-memory-family-photo-before-image.mjs'
@@ -34,13 +35,12 @@ const root = process.cwd()
 process.exitCode = await runFamilyPhotoProductionWorker({ root, directory, expectedManifest, expectedApproval,
   bind: input => bindFamilyPhotoPacket({ root, directory, ...input }) })
 `
-const packetFiles = ['case.json', 'limits.json', 'review.json', 'prepared.json', 'registry.json', 'source.md',
-  'original-index.json', 'credential-evidence.json', 'handoff-plan.json', 'keychain-helper',
-  'select-tls-policy.json', 'ca-review.json', 'server-root.crt']
+const packetFiles = [...handoffInputNames.filter(name => name !== 'before.json'),
+  'credential-evidence.json', 'handoff-plan.json', 'payload-handoff-local-plan.json', 'keychain-helper']
 const runtimeFiles = ['package.json', 'pnpm-lock.yaml', 'tsconfig.json',
   'src/payload/family-media.ts', 'src/payload/payload-types.ts',
   ...['family-photo-database-credential.mjs', 'family-photo-metadata-socket.mjs', 'family-photo-select-ca.mjs',
-    'family-photo-select-tls.mjs', 'family-photo-keychain-scope.mjs', 'family-photo-keychain-plan.mjs',
+    'family-photo-select-tls.mjs', 'family-photo-handoff-evidence.mjs', 'family-photo-keychain-scope.mjs', 'family-photo-keychain-plan.mjs',
     'family-photo-keychain-form.mjs', 'family-photo-keychain-handoff.mjs', 'travel-memory-family-photo-keychain.swift',
     'issue134-additive-history.mjs', 'issue134-transaction-io.mjs', 'run-contract.mjs', 'run-executor-terminal.mjs',
     'run-family-photo-production.mjs', 'run-family-photo-production-worker.mjs', 'travel-memory-family-media-read.mjs',
@@ -65,8 +65,6 @@ async function privateDirectory(root, directory) {
 async function checkedCase({ root, directory, manifest, verifyOriginals = false }) {
   const { relative, identity } = await privateDirectory(root, directory)
   const packetPath = name => path.join(relative, name)
-  assert.deepEqual(manifest.artifacts.dependencies.map(item => item.path).sort(),
-    [...runtimeFiles, ...packetFiles.map(packetPath)].sort(), 'BLOCK: packet dependency closure differs')
   assert.deepEqual(manifest.artifacts.executor, { path: packetPath('worker.mjs'), sha256: sha(worker) })
   assert.deepEqual(manifest.artifacts.sql, [{ path: packetPath('observations.sql'), sha256: sha(sql) }])
   assert.equal(manifest.artifacts.backup?.path, packetPath('before.json'))
@@ -81,11 +79,27 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     return bytes
   }
   const json = async name => JSON.parse(await input(name))
-  const [config, review, prepared, registry, sourceBytes, index, credentials, handoff, helper, limits, before] = await Promise.all([
+  const [config, review, prepared, registry, sourceBytes, index, credentials, handoff, payloadHandoff, helper, limits, before] = await Promise.all([
     json('case.json'), json('review.json'), json('prepared.json'), json('registry.json'), input('source.md'),
-    json('original-index.json'), json('credential-evidence.json'), json('handoff-plan.json'), input('keychain-helper'), json('limits.json'),
+    json('original-index.json'), json('credential-evidence.json'), json('handoff-plan.json'),
+    json('payload-handoff-local-plan.json'), input('keychain-helper'), json('limits.json'),
     json('before.json'),
   ])
+  const preparation = handoff.preparation
+  assert(preparation && payloadHandoff.case === caseId, 'BLOCK: missing approved handoff evidence')
+  assert.deepEqual(payloadHandoff.preparation, preparation, 'BLOCK: credential handoffs disagree on evidence')
+  const externalEvidence = [preparation.ci, preparation.reconciliationPlan, preparation.reconciliation]
+  assert.deepEqual(manifest.artifacts.dependencies.map(item => item.path).sort(),
+    [...runtimeFiles, ...packetFiles.map(packetPath), ...externalEvidence.map(item => item.path)].sort(),
+    'BLOCK: packet dependency closure differs')
+  for (const item of externalEvidence) {
+    assert(manifest.artifacts.dependencies.some(dep => dep.path === item.path && dep.sha256 === item.sha256),
+      'BLOCK: sealed handoff evidence differs')
+  }
+  for (const name of handoffInputNames) {
+    const artifact = [manifest.artifacts.backup, ...manifest.artifacts.dependencies].find(item => item.path === packetPath(name))
+    assert.equal(artifact.sha256, preparation.inputs[name]?.sha256, 'BLOCK: sealed input differs from handoff evidence')
+  }
   familyPhotoWriterBatches(review)
   const { plan } = review
   assert.equal(plan.target, target)
@@ -129,8 +143,9 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
       'BLOCK: Keychain source drift')
   }
   assert.deepEqual(Object.keys(handoff.files).sort(), [
-    'family-photo-keychain-form.mjs', 'family-photo-keychain-handoff.mjs', 'family-photo-keychain-plan.mjs',
-    'family-photo-keychain-scope.mjs', 'keychain-helper', 'travel-memory-family-photo-keychain.swift',
+    'family-photo-handoff-evidence.mjs', 'family-photo-keychain-form.mjs', 'family-photo-keychain-handoff.mjs',
+    'family-photo-keychain-plan.mjs', 'family-photo-keychain-scope.mjs', 'keychain-helper', 'run-contract.mjs',
+    'travel-memory-family-photo-keychain.swift',
   ])
   assert(credentials.status === 'PASS' && credentials.case === caseId && credentials.accountId === scope.accountId &&
     credentials.bucket === scope.bucket && credentials.publicAccess === 'OFF')
@@ -233,6 +248,8 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
   const { packageManager } = JSON.parse(await readFile(path.join(root, 'package.json')))
   const review = JSON.parse(await readFile(path.join(directory, 'review.json')))
   const { deadlineMs } = JSON.parse(await readFile(path.join(directory, 'limits.json')))
+  const { preparation } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
+  await verifyFamilyPhotoHandoffEvidence(root, preparation)
   assert(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 && deadlineMs <= 10800000)
   const approvalWindowMs = Date.parse(validUntil) - Date.parse(validFrom)
   assert(approvalWindowMs > deadlineMs + 3000)
@@ -249,7 +266,8 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
     artifacts: { executor: { path: packetPath('worker.mjs'), sha256: sha(worker) },
       sql: [{ path: packetPath('observations.sql'), sha256: sha(sql) }],
       backup: await artifact(packetPath('before.json')),
-      dependencies: await Promise.all([...runtimeFiles, ...packetFiles.map(packetPath)].map(artifact)) },
+      dependencies: [...await Promise.all([...runtimeFiles, ...packetFiles.map(packetPath)].map(artifact)),
+        preparation.ci, preparation.reconciliationPlan, preparation.reconciliation] },
     approval: { action: 'production-media', allowed: ['production-media'],
       excluded: ['production-content', 'production-migration', 'release', 'destructive-cleanup'], validFrom, validUntil },
   }
