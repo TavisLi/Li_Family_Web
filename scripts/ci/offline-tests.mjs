@@ -102,6 +102,7 @@ const files = [
   'src/scripts/family-photo-select-transport.test.mjs',
   'src/scripts/travel-memory-family-photo-packet.test.mjs',
   'src/scripts/family-photo-keychain-handoff.test.mjs',
+  'src/scripts/family-photo-handoff-evidence.test.mjs',
   'src/scripts/family-photo-keychain-macos.test.mjs',
   'src/scripts/travel-memory-family-photo-reconcile.test.mjs',
   'src/scripts/travel-memory-source-contract.test.ts',

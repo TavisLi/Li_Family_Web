@@ -7,6 +7,7 @@ import test from 'node:test'
 
 import { familyPhotoObjectKey, familyPhotoVariants } from '../payload/family-media.ts'
 import { admitFamilyPhotoProduction } from './run-family-photo-production.mjs'
+import { fixtureHandoffEvidence } from './fixtures/family-photo-handoff-evidence.mjs'
 import { capturePhotoCreateBeforeImage, projectFamilyPhotoBeforeImage, verifyPhotoCreateBeforeImage } from './travel-memory-family-photo-before-image.mjs'
 import { sealFamilyPhotoPacket } from './travel-memory-family-photo-packet.mjs'
 import { buildFamilyPhotoCreateReview, familyPhotoObservationBinding } from './travel-memory-family-photo-reconcile.mjs'
@@ -83,7 +84,7 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   await put('keychain-helper', helper)
   await chmod(path.join(directory, 'keychain-helper'), 0o700)
   const names = ['family-photo-keychain-form.mjs', 'family-photo-keychain-handoff.mjs', 'family-photo-keychain-plan.mjs',
-    'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift']
+    'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift', 'family-photo-handoff-evidence.mjs', 'run-contract.mjs']
   const files = { 'keychain-helper': sha(helper), ...Object.fromEntries(await Promise.all(names.map(async name =>
     [name, sha(await readFile(path.join(root, 'src/scripts', name)))]))) }
   const caseId = 'TA-MEM-REAL-001'
@@ -115,7 +116,13 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   'credential-evidence.json': credentialEvidence, 'select-tls-policy.json': policy, 'ca-review.json': caReview,
   'original-index.json': { root: originals, registrySha256: sha(raw(registry)), rows }, 'limits.json': { deadlineMs: 5000 } }
   await Promise.all(Object.entries(inputs).map(([name, data]) => put(name, data)))
+  handoff.preparation = await fixtureHandoffEvidence(root, directory, false)
+  await put('handoff-plan.json', handoff)
   const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString() }
+  const payloadPlan = { case: caseId, scope: handoff.scope, preparation: handoff.preparation }
+  await put('payload-handoff-local-plan.json', { ...payloadPlan, preparation: { ...handoff.preparation, commit: shaFixture.slice(0, 40) } })
+  await assert.rejects(sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window }), /handoffs disagree/)
+  await put('payload-handoff-local-plan.json', payloadPlan)
   const expectedManifest = await sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window })
   const admission = { root, directory, expectedManifest, expectedApproval: 'e'.repeat(64) }
   await assert.rejects(admitFamilyPhotoProduction(admission), { code: 'ENOENT' })
@@ -127,6 +134,10 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   await put('approval.json', approval)
   admission.expectedApproval = sha(raw(approval))
   await admitFamilyPhotoProduction(admission)
+  const ci = await readFile(path.join(root, handoff.preparation.ci.path))
+  await put('ci-receipt.json', '{}')
+  await assert.rejects(admitFamilyPhotoProduction(admission), /artifact bytes changed/)
+  await put('ci-receipt.json', ci)
   await put('keychain-helper', helper + '# drift\n')
   await assert.rejects(admitFamilyPhotoProduction(admission), /artifact bytes changed/)
 })

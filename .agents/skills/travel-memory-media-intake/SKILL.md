@@ -70,4 +70,10 @@ R2 觀測可由已批准的讀取入口呼叫 `observeFamilyPhotoObjects`。呼�
 
 準備 Writer 前，先驗證 #105 入口能在取得憑證前核對批准、計畫與 scope，並具備獨立唯讀讀回、一次性限制、逐項收據以及未知寫入停止能力。優先評估 Cloudflare 短效憑證的 [動作與路徑限制](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/#permitted-operations)。少量先用精確物件，正式批次按實測憑證與時限上限分批。憑證只交付到已驗證的安全本機入口，執行後依單獨批准撤權並保存非敏感證據。合併的合成演練僅證明本機接線。未證實 Production 入口、時限、實際權限或安全交接時，保留 BLOCK，勿請 Human 先建立 Writer。Writer、媒體上傳、草稿寫入和發布各看自己的批准。
 
-後續私人照片優先重用本機 Keychain 交接入口：每個 Memory 在本人持有、權限 0700 的私有封包中提供獨立的 `caseId`、Cloudflare `accountId`、單一 `bucket` 與 `keychainAccount` scope JSON，再執行 `node src/scripts/family-photo-keychain-plan.mjs <絕對封包路徑> <scope JSON 絕對路徑>`，由入口從已審來源編譯 helper 並綁定其 SHA。`family-photo-keychain-handoff.mjs --inspect <絕對封包路徑> <計畫SHA>` 只檢查本機檔案；`--serve` 須綁定本案獨立 Human 批准。封包路徑及每案 Keychain 名稱與 scope 綁定，複製封包不能重用批准；相同憑證不得跨案例或角色重用。鑰匙圈保留憑證識別摘要的 scope 綁定標記，不含憑證值。此入口不執行 S3 請求，成功交接不證明供應商實際權限，也不批准上傳；仍須核對單桶最小權限、期限、憑證來源與撤銷。
+### 固定批次執行順序與期限
+
+每批依 #105 [執行契約](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#exact-production-media-approval-window) 完成當期唯讀對帳、恢復判定、精確清單、before-image、Writer 上限、已審 commit 的 CI 與其餘離線輸入，再申請憑證交接。兩種交接計畫共用 `preparation`。`commit` 是已審 SHA，`ci` 是已保存的 GitHub CI workflow run JSON，`reconciliationPlan` 與 `reconciliation` 分別指向對帳計畫與 PASS 收據，`inputs` 按 [核驗工具](../../../src/scripts/family-photo-handoff-evidence.mjs) 的檔名列出離線輸入。各檔案參照均為 `{path, sha256}`，路徑相對於 repo 且在私有 staging 內。入口在開表單與登入／寫入鑰匙圈前重新核對。有漂移或 UNKNOWN 即停。
+
+交接批准預設有效七天且只允許一次，表單開啟後最多 30 分鐘。交接成功後讀回角色並核對期限，確認憑證覆蓋執行時間及啟停緩衝，再以同一組證據指紋封存正式封包，申請獨立的 Production media 批准。
+
+後續私人照片優先重用本機 Keychain 交接入口：每個 Memory 在本人持有、權限 0700 的私有封包中提供獨立的 `caseId`、Cloudflare `accountId`、單一 `bucket` 與 `keychainAccount` scope JSON，再執行 `node src/scripts/family-photo-keychain-plan.mjs <絕對封包路徑> <scope JSON 絕對路徑> <preparation JSON 絕對路徑>`，由入口從已審來源編譯 helper 並綁定其 SHA。R2 用 `family-photo-keychain-handoff.mjs`，Admin／Family 用 `payload-photo-handoff-local.mjs`。兩者的 `--inspect <絕對封包路徑> <計畫SHA>` 只核對本機檔案，`--serve` 另須本案獨立批准 SHA。Admin／Family 計畫指明 `packetPath`、`case` 和相符的 `scope`（`caseId`、`accountId`、`bucket`），並綁定入口指定的程式和私有 helper SHA。對帳收據目錄保留原始 Media 與 R2 快照，入口會與 before-image 比對並重新執行對帳。封存時將兩份計畫置於 writer 封包且沿用同一 `preparation`。封包路徑及每案 Keychain 名稱與 scope 綁定，複製封包不能重用批准。R2 入口不執行 S3 請求；實際單桶權限、期限、憑證來源與撤銷仍須核對。
