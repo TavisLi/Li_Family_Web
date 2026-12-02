@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 const scripts = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 const pattern = /^[a-f0-9]{64}$/
+const maxApprovalMs = 7 * 24 * 60 * 60 * 1000
 const [mode, packetPath, expectedPlan, expectedApproval, ...extra] = process.argv.slice(2)
 let possiblePartial = false
 try {
@@ -57,6 +58,7 @@ try {
     console.log(JSON.stringify({ status: 'PASS_OFFLINE', planSha256: expectedPlan }))
   } else {
     const { makeHandoff } = await import('./family-photo-keychain-form.mjs')
+    let handoffStop = Number.POSITIVE_INFINITY
     const authorize = async () => {
       const approvalBytes = await readFile(path.join(root, 'handoff-approval.json'))
       assert.equal(sha(approvalBytes), expectedApproval, 'BLOCK: approval changed')
@@ -65,17 +67,19 @@ try {
         approval.revoked === false && approval.maxAttempts === 1 && approval.decision?.includes(expectedPlan))
       const start = Date.parse(approval.validFrom), stop = Date.parse(approval.validUntil)
       assert(Number.isFinite(start) && Number.isFinite(stop) && start <= Date.now() &&
-        stop - start <= 1800000 && Date.now() < stop, 'BLOCK: authorization expired')
+        stop - start <= maxApprovalMs && Date.now() < stop && Date.now() < handoffStop,
+      'BLOCK: authorization expired')
       return { stop }
     }
     const { stop } = await authorize()
     const attempt = path.join(root, 'handoff-attempt-01')
     await mkdir(attempt, { mode: 0o700 })
+    handoffStop = Math.min(stop, Date.now() + plan.maxHandoffMinutes * 60 * 1000)
     let parentDigest
     for (const role of plan.roles) {
       await authorize()
       let saved = false, writeStarted = false, savedIdentityDigest
-      const { server, route } = makeHandoff({ timeoutMs: Math.max(1, stop - Date.now()), async save(value) {
+      const { server, route } = makeHandoff({ timeoutMs: Math.max(1, handoffStop - Date.now()), async save(value) {
         await authorize()
         const identity = sha(value.accessKeyId)
         if (role === 'reader') assert.notEqual(identity, parentDigest, 'BLOCK: credentials must differ')
@@ -87,7 +91,7 @@ try {
           possiblePartial = true
           const child = spawn(path.join(root, 'keychain-helper'), ['write', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
             { env: {}, stdio: ['pipe', 'ignore', 'ignore'] })
-          const timer = setTimeout(() => child.kill('SIGTERM'), Math.min(120000, Math.max(1, stop - Date.now())))
+          const timer = setTimeout(() => child.kill('SIGTERM'), Math.min(120000, Math.max(1, handoffStop - Date.now())))
           try {
             child.stdin.on('error', () => {})
             child.stdin.end(input)
@@ -99,7 +103,7 @@ try {
             const output = await new Promise((resolve, reject) => {
               const reader = execFile(path.join(root, 'keychain-helper'),
                 ['read', role, scope.caseId, scope.keychainAccount, scopeFingerprint],
-                { env: {}, encoding: 'buffer', maxBuffer: 1024, timeout: Math.min(120000, Math.max(1, stop - Date.now())) },
+                { env: {}, encoding: 'buffer', maxBuffer: 1024, timeout: Math.min(120000, Math.max(1, handoffStop - Date.now())) },
                 (error, stdout) => {
                   if (error) { stdout?.fill(0); reject(error) } else resolve(stdout)
                 })

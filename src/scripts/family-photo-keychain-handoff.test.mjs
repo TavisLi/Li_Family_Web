@@ -63,7 +63,7 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       await writeFile(path.join(folder, 'handoff-approval.json'), approval)
       return { folder, plan, planSha, approval }
     }
-    const a = await packet('A'), b = await packet('B')
+    const a = await packet('A'), b = await packet('B'), c = await packet('C', false, 7 * 24 * 60 * 60 * 1000 - 2000)
     assert.notEqual(a.planSha, b.planSha)
     const run = (p, planSha = p.planSha, approvalSha = hash(p.approval)) => spawn(process.execPath,
       [path.join(scripts, names[0]), '--serve', p.folder, planSha, approvalSha], { stdio: ['ignore', 'pipe', 'ignore'] })
@@ -88,18 +88,18 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
     denied = run(a, hash(changedBytes), hash(a.approval))
     assert.equal(await new Promise(resolve => denied.once('close', resolve)), 1)
     await writeFile(path.join(a.folder, 'handoff-plan.json'), a.plan)
-    for (const p of [a, b]) {
-      const child = run(p), closed = new Promise(resolve => child.once('close', resolve)), roles = []
+    for (const p of [a, b, c]) {
+      const child = run(p), closed = new Promise(resolve => child.once('close', resolve)), roles = [], terminal = []
       for await (const line of createInterface({ input: child.stdout })) {
         assert(!line.includes('a'.repeat(32)) && !line.includes('b'.repeat(64)))
-        const record = JSON.parse(line); if (!record.url) continue
+        const record = JSON.parse(line); if (!record.url) { terminal.push(record); continue }
         roles.push(record.role)
         const origin = new URL(record.url).origin
         const body = new URLSearchParams({ accessKeyId: (record.role === 'parent' ? 'a' : 'c').repeat(32),
           secretAccessKey: (record.role === 'parent' ? 'b' : 'd').repeat(64) })
         assert.equal((await fetch(record.url, { method: 'POST', headers: { origin }, body })).status, 200)
       }
-      assert.equal(await closed, 0); assert.deepEqual(roles, ['parent', 'reader'])
+      assert.equal(await closed, 0, JSON.stringify({ folder: p.folder, terminal })); assert.deepEqual(roles, ['parent', 'reader'])
       for (const role of roles) {
         const receipt = JSON.parse(await readFile(path.join(p.folder, 'handoff-attempt-01', `${role}.json`)))
         assert.equal(receipt.planSha256, p.planSha)
@@ -110,6 +110,10 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       }
       const duplicate = run(p); assert.equal(await new Promise(resolve => duplicate.once('close', resolve)), 1)
     }
+    const tooLong = await packet('TOO-LONG', false, 7 * 24 * 60 * 60 * 1000)
+    const outsideApprovalWindow = run(tooLong)
+    assert.equal(await new Promise(resolve => outsideApprovalWindow.once('close', resolve)), 1)
+    await assert.rejects(readdir(path.join(tooLong.folder, 'handoff-attempt-01')))
     const drop = await packet('DROP', true), child = run(drop), closed = new Promise(resolve => child.once('close', resolve))
     for await (const line of createInterface({ input: child.stdout })) {
       const record = JSON.parse(line); if (!record.url) continue

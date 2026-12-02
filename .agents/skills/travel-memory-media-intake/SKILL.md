@@ -70,4 +70,8 @@ R2 觀測可由已批准的讀取入口呼叫 `observeFamilyPhotoObjects`。呼�
 
 準備 Writer 前，先驗證 #105 入口能在取得憑證前核對批准、計畫與 scope，並具備獨立唯讀讀回、一次性限制、逐項收據以及未知寫入停止能力。優先評估 Cloudflare 短效憑證的 [動作與路徑限制](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/#permitted-operations)。少量先用精確物件，正式批次按實測憑證與時限上限分批。憑證只交付到已驗證的安全本機入口，執行後依單獨批准撤權並保存非敏感證據。合併的合成演練僅證明本機接線。未證實 Production 入口、時限、實際權限或安全交接時，保留 BLOCK，勿請 Human 先建立 Writer。Writer、媒體上傳、草稿寫入和發布各看自己的批准。
 
+### 固定批次執行順序與期限
+
+每批必須依 #105 [執行契約](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#exact-production-media-approval-window) 的順序：完成當期唯讀對帳、恢復判定、精確清單、before-image、sealed packet 與 CI；確認範圍和預算後，才申請憑證交接。交接批准預設有效七天且只允許一次，避免 Human 不在電腦旁時整包準備失效；這七天不延長登入憑證。開始交接時 Human 須可操作本機表單。交接成功後先讀回兩個角色並核對期限，確認每枚憑證都能覆蓋完整執行期限及啟停緩衝，再申請獨立的 Production media 批准並啟動。任何前置證據漂移或 UNKNOWN 都停止受影響步驟，不重送登入或寫入。
+
 後續私人照片優先重用本機 Keychain 交接入口：每個 Memory 在本人持有、權限 0700 的私有封包中提供獨立的 `caseId`、Cloudflare `accountId`、單一 `bucket` 與 `keychainAccount` scope JSON，再執行 `node src/scripts/family-photo-keychain-plan.mjs <絕對封包路徑> <scope JSON 絕對路徑>`，由入口從已審來源編譯 helper 並綁定其 SHA。`family-photo-keychain-handoff.mjs --inspect <絕對封包路徑> <計畫SHA>` 只檢查本機檔案；`--serve` 須綁定本案獨立 Human 批准。封包路徑及每案 Keychain 名稱與 scope 綁定，複製封包不能重用批准；相同憑證不得跨案例或角色重用。鑰匙圈保留憑證識別摘要的 scope 綁定標記，不含憑證值。此入口不執行 S3 請求，成功交接不證明供應商實際權限，也不批准上傳；仍須核對單桶最小權限、期限、憑證來源與撤銷。
