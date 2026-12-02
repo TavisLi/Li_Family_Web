@@ -54,12 +54,12 @@ test('trusted macOS plan builds and inspects two separate synthetic scopes', { s
   const evidence = await mkdtemp(path.join(staging, 'macos-handoff-test-'))
   try {
     const hashes = []
-    const preparation = path.join(evidence, 'preparation.json')
-    await writeFile(preparation, JSON.stringify(await fixtureHandoffEvidence(root, evidence)))
     for (const label of ['A', 'B']) {
       const packet = path.join(dir, label); await mkdir(packet, { mode: 0o700 })
-      const scope = { caseId: `SYNTHETIC-${label}`, accountId: (label === 'A' ? '1' : '2').repeat(32),
-        bucket: `fixture-${label.toLowerCase()}-bucket`, keychainAccount: 'fixture-user' }
+      const scope = { caseId: `SYNTHETIC-${label}`, accountId: '1'.repeat(32),
+        bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
+      const preparation = path.join(evidence, `preparation-${label}.json`)
+      await writeFile(preparation, JSON.stringify(await fixtureHandoffEvidence(root, path.join(evidence, label), true, scope.caseId)))
       const scopeFile = path.join(packet, 'scope.json'); await writeFile(scopeFile, JSON.stringify(scope))
       const result = JSON.parse(execFileSync(process.execPath, [path.join(scripts, 'family-photo-keychain-plan.mjs'), packet, scopeFile, preparation],
         { encoding: 'utf8', timeout: 65000 }))

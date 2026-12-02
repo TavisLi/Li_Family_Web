@@ -33,6 +33,7 @@ async function run() {
   assert.equal(digest(planBytes), expectedPlan)
   const plan = json(planBytes)
   assert.equal(plan.packetPath, dir, 'BLOCK: copied or moved packet')
+  assert(plan.scope && plan.case === plan.scope.caseId, 'BLOCK: handoff case differs')
   assert.equal(plan.loginUrl, loginUrl)
   assert.equal(plan.maxProductionPosts, 2)
   for (const artifact of ['payload-photo-handoff-local.mjs', 'payload-photo-login-handoff.mjs',
@@ -41,7 +42,7 @@ async function run() {
     assert.equal(digest(await readFile(file)), plan.files[artifact])
   }
   if (mode === '--inspect') {
-    await verifyFamilyPhotoHandoffEvidence(root, plan.preparation)
+    await verifyFamilyPhotoHandoffEvidence(root, plan.preparation, plan.scope)
     console.log(JSON.stringify({ status: 'PASS_OFFLINE', planSha256: expectedPlan }))
     return
   }
@@ -60,7 +61,7 @@ async function run() {
   assert.equal(plan.activeFormMinutes, 30)
   let activeStop = Number.POSITIVE_INFINITY
   const authorize = async () => {
-    await verifyFamilyPhotoHandoffEvidence(root, plan.preparation)
+    await verifyFamilyPhotoHandoffEvidence(root, plan.preparation, plan.scope)
     assert.equal(digest(await readFile(at('payload-handoff-local-plan.json'))), expectedPlan, 'BLOCK: plan changed')
     assert.equal(digest(await readFile(at('payload-handoff-local-approval.json'))), expectedApproval, 'BLOCK: approval changed')
     assert(start <= Date.now() && stop - start <= MAX_APPROVAL_MS && Date.now() < stop && Date.now() < activeStop)

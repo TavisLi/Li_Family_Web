@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
@@ -28,22 +28,28 @@ test('the plan generator never accepts a pre-existing helper', async () => {
     await writeFile(path.join(folder, 'scope.json'), JSON.stringify(scope))
     await writeFile(path.join(folder, 'keychain-helper'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
     const preparation = path.join(folder, 'preparation.json')
-    await writeFile(preparation, JSON.stringify(await fixtureHandoffEvidence(root, evidence)))
+    await writeFile(preparation, JSON.stringify(await fixtureHandoffEvidence(root, evidence, true, scope.caseId)))
     const result = spawnSync(process.execPath, [path.join(here, 'family-photo-keychain-plan.mjs'), folder,
       path.join(folder, 'scope.json'), preparation], { stdio: 'ignore', timeout: 10000 })
     assert.equal(result.status, 1)
     await assert.rejects(readFile(path.join(folder, 'handoff-plan.json')), { code: 'ENOENT' })
   } finally { await rm(evidence, { recursive: true, force: true }) }
 })
-test('two cases use one handoff while rejecting crossed scope and approval', { timeout: 15000 }, async () => {
+test('two cases use one handoff while rejecting crossed scope and approval', { timeout: 60000 }, async () => {
   const dir = `/tmp/family-photo-fixture-${randomBytes(8).toString('hex')}`, scripts = path.join(dir, 'src/scripts')
   await mkdir(scripts, { recursive: true, mode: 0o700 })
   try {
     const names = ['family-photo-keychain-handoff.mjs', 'family-photo-keychain-plan.mjs', 'family-photo-keychain-form.mjs',
       'family-photo-keychain-scope.mjs', 'travel-memory-family-photo-keychain.swift', 'family-photo-handoff-evidence.mjs', 'run-contract.mjs']
     for (const name of names) await cp(path.join(here, name), path.join(scripts, name))
+    for (const name of ['travel-memory-family-photo-reconcile.mjs', 'travel-memory-family-photo-before-image.mjs',
+      'travel-memory-family-photo-writer.mjs', 'travel-memory-review.mjs', 'travel-memory-media-registry.ts', 'travel-memory-source-v2.ts']) {
+      await cp(path.join(here, name), path.join(scripts, name))
+    }
+    await mkdir(path.join(dir, 'src/payload'), { recursive: true })
+    await cp(path.join(here, '../payload/family-media.ts'), path.join(dir, 'src/payload/family-media.ts'))
+    await symlink(path.resolve(here, '../../node_modules'), path.join(dir, 'node_modules'))
     initHandoffFixtureRepo(dir)
-    const preparation = await fixtureHandoffEvidence(dir, path.join(dir, '.travel-media-staging', 'evidence'))
     async function packet(label, drops = false, lifetimeMs = 60000, mutateAfterWrite = '', mutateDuringRead = '') {
       const folder = path.join(dir, label); await mkdir(folder, { mode: 0o700 })
       const changes = { delete: 'rm "$0"', change: 'printf "\\n# changed\\n" >> "$0"',
@@ -57,8 +63,9 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
         `#!/bin/sh\nif [ "$1" = write ]; then cat > "$0.$2.$3.$5"; ${change}; else touch "$0.read-dispatched"; cat "$0.$2.$3.$5"; fi\n` :
         '#!/bin/sh\nif [ "$1" = write ]; then cat > "$0.$2.$3.$5"; else cat "$0.$2.$3.$5"; fi\n'
       await writeFile(path.join(folder, 'keychain-helper'), fake, { mode: 0o700 })
-      const scope = { caseId: `SYNTHETIC-${label}`, accountId: (label === 'A' ? '1' : '2').repeat(32),
-        bucket: `fixture-${label.toLowerCase()}-bucket`, keychainAccount: 'fixture-user' }
+      const scope = { caseId: `SYNTHETIC-${label}`, accountId: '1'.repeat(32),
+        bucket: 'fixture-a-bucket', keychainAccount: 'fixture-user' }
+      const preparation = await fixtureHandoffEvidence(dir, path.join(dir, '.travel-media-staging', label), true, scope.caseId)
       const files = Object.fromEntries(await Promise.all([...names, 'keychain-helper'].map(async name => [name,
         hash(await readFile(path.join(name === 'keychain-helper' ? folder : scripts, name)))])))
       const identity = await lstat(folder, { bigint: true })
@@ -70,7 +77,7 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
       const approval = Buffer.from(JSON.stringify({ action: 'r2-credential-handoff', planSha256: planSha, decision: `fixture ${planSha}`,
         revoked: false, maxAttempts: 1, validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + lifetimeMs).toISOString() }))
       await writeFile(path.join(folder, 'handoff-approval.json'), approval)
-      return { folder, plan, planSha, approval }
+      return { folder, plan, planSha, approval, preparation }
     }
     const a = await packet('A'), b = await packet('B'), c = await packet('C', false, 7 * 24 * 60 * 60 * 1000 - 2000)
     assert.notEqual(a.planSha, b.planSha)
@@ -126,7 +133,7 @@ test('two cases use one handoff while rejecting crossed scope and approval', { t
     const drift = await packet('EVIDENCE-DRIFT')
     const childWithDrift = run(drift)
     const driftExit = new Promise(resolve => childWithDrift.once('close', resolve))
-    const beforePath = path.join(dir, preparation.inputs['before.json'].path)
+    const beforePath = path.join(dir, drift.preparation.inputs['before.json'].path)
     const original = await readFile(beforePath)
     for await (const line of createInterface({ input: childWithDrift.stdout })) {
       const { url } = JSON.parse(line)

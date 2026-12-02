@@ -54,7 +54,7 @@ try {
     assert.equal(sha(await readFile(sources['keychain-helper'])), plan.files['keychain-helper'],
       'BLOCK: Keychain helper changed')
   }
-  const verifyPreparation = () => verifyFamilyPhotoHandoffEvidence(path.resolve(scripts, '../..'), plan.preparation)
+  const verifyPreparation = () => verifyFamilyPhotoHandoffEvidence(path.resolve(scripts, '../..'), plan.preparation, plan.scope)
   await verifyPreparation()
   const { validateHandoffScope, handoffScopeFingerprint } = await import('./family-photo-keychain-scope.mjs')
   const scope = validateHandoffScope(plan.scope)

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,7 @@ import { loginUrl, makePayloadLoginHandoff } from './payload-photo-login-handoff
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const scope = { caseId: 'TA-MEM-REAL-001', accountId: '1'.repeat(32), bucket: 'fixture-a-bucket' }
 
 async function setup(t) {
   const root = await mkdtemp(path.join(await realpath(tmpdir()), 'photo-evidence-'))
@@ -25,6 +26,13 @@ test('Payload inspect requires the complete preparation and passing CI for the c
   const { root, directory, preparation } = await setup(t)
   const scripts = path.join(root, 'src/scripts')
   await mkdir(scripts, { recursive: true })
+  for (const name of ['travel-memory-family-photo-reconcile.mjs', 'travel-memory-family-photo-before-image.mjs',
+    'travel-memory-family-photo-writer.mjs', 'travel-memory-review.mjs', 'travel-memory-media-registry.ts', 'travel-memory-source-v2.ts']) {
+    await cp(path.join(here, name), path.join(scripts, name))
+  }
+  await mkdir(path.join(root, 'src/payload'), { recursive: true })
+  await cp(path.join(here, '../payload/family-media.ts'), path.join(root, 'src/payload/family-media.ts'))
+  await symlink(path.resolve(here, '../../node_modules'), path.join(root, 'node_modules'))
   const files = {}
   for (const name of ['payload-photo-handoff-local.mjs', 'payload-photo-login-handoff.mjs',
     'family-photo-handoff-evidence.mjs', 'run-contract.mjs']) {
@@ -35,7 +43,7 @@ test('Payload inspect requires the complete preparation and passing CI for the c
     await writeFile(path.join(directory, name), 'synthetic helper')
     files[name] = sha('synthetic helper')
   }
-  const payload = { packetPath: directory, loginUrl, maxProductionPosts: 2, files, preparation }
+  const payload = { packetPath: directory, case: scope.caseId, loginUrl, maxProductionPosts: 2, files, preparation, scope }
   const inspect = async plan => {
     const bytes = JSON.stringify(plan)
     await writeFile(path.join(directory, 'payload-handoff-local-plan.json'), bytes)
@@ -56,7 +64,7 @@ test('Payload inspect requires the complete preparation and passing CI for the c
 test('Payload refuses the next login or Keychain save if evidence changes after form admission', async t => {
   for (const driftAfter of [0, 1, 2]) {
     const { root, preparation } = await setup(t)
-    const authorize = () => verifyFamilyPhotoHandoffEvidence(root, preparation)
+    const authorize = () => verifyFamilyPhotoHandoffEvidence(root, preparation, scope)
     const drift = () => writeFile(path.join(root, preparation.reconciliation.path), '{}')
     await authorize()
     if (driftAfter === 0) await drift()
@@ -75,5 +83,45 @@ test('Payload refuses the next login or Keychain save if evidence changes after 
     await assert.rejects(handoff({ admin: { email: 'admin@example.test', password: 'fixture' },
       family: { email: 'family@example.test', password: 'fixture' } }), /Payload handoff failed/)
     assert.equal(posts, driftAfter)
+  }
+})
+
+test('handoff rejects other cases, different rosters, blocked reviews and unknown observations', async t => {
+  for (const scenario of ['case', 'roster', 'blocked', 'unknown', 'receipt']) {
+    const { root, preparation } = await setup(t)
+    const put = async (ref, data) => {
+      const bytes = JSON.stringify(data)
+      await writeFile(path.join(root, ref.path), bytes)
+      ref.sha256 = sha(bytes)
+    }
+    const read = async ref => JSON.parse(await readFile(path.join(root, ref.path)))
+    if (scenario === 'case' || scenario === 'roster') {
+      const plan = await read(preparation.reconciliationPlan)
+      if (scenario === 'case') plan.case = 'OTHER'
+      else {
+        const other = JSON.parse(await readFile(plan.prepared))
+        other.entries[0].assetId = 'sha256:' + '2'.repeat(64)
+        const bytes = JSON.stringify(other)
+        await writeFile(plan.prepared, bytes)
+        plan.files.find(item => item.file === plan.prepared).hash = sha(bytes)
+      }
+      await put(preparation.reconciliationPlan, plan)
+      const receipt = await read(preparation.reconciliation)
+      receipt.planSha256 = preparation.reconciliationPlan.sha256
+      await put(preparation.reconciliation, receipt)
+    } else if (scenario === 'blocked') {
+      const review = await read(preparation.inputs['review.json'])
+      review.status = 'BLOCK'
+      await put(preparation.inputs['review.json'], review)
+    } else if (scenario === 'unknown') {
+      const before = await read(preparation.inputs['before.json'])
+      before.objects.entries[0].objects[0].state = 'UNKNOWN'
+      await put(preparation.inputs['before.json'], before)
+    } else {
+      const receipt = await read(preparation.reconciliation)
+      receipt.status = 'UNKNOWN'
+      await put(preparation.reconciliation, receipt)
+    }
+    await assert.rejects(verifyFamilyPhotoHandoffEvidence(root, preparation, scope), undefined, scenario)
   }
 })

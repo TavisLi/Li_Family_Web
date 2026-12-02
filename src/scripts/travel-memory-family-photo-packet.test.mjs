@@ -119,7 +119,7 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   handoff.preparation = await fixtureHandoffEvidence(root, directory, false)
   await put('handoff-plan.json', handoff)
   const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString() }
-  const payloadPlan = { case: caseId, preparation: handoff.preparation }
+  const payloadPlan = { case: caseId, scope: handoff.scope, preparation: handoff.preparation }
   await put('payload-handoff-local-plan.json', { ...payloadPlan, preparation: { ...handoff.preparation, commit: shaFixture.slice(0, 40) } })
   await assert.rejects(sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window }), /handoffs disagree/)
   await put('payload-handoff-local-plan.json', payloadPlan)

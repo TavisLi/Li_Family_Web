@@ -18,7 +18,7 @@ const scripts = path.dirname(fileURLToPath(import.meta.url))
 const hashFile = async file => { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk); return hash.digest('hex') }
 const scope = validateHandoffScope(JSON.parse(await readFile(scopeFile)))
 const preparation = JSON.parse(await readFile(preparationFile))
-await verifyFamilyPhotoHandoffEvidence(path.resolve(scripts, '../..'), preparation)
+await verifyFamilyPhotoHandoffEvidence(path.resolve(scripts, '../..'), preparation, scope)
 assert.equal(process.platform, 'darwin', 'BLOCK: trusted Keychain build requires macOS')
 const executable = path.join(root, 'keychain-helper')
 const helperSource = path.join(scripts, 'travel-memory-family-photo-keychain.swift')
