@@ -5,6 +5,7 @@ import path from 'node:path'
 import { admitFamilyPhotoProduction } from './run-family-photo-production.mjs'
 import { runFamilyPhotoIntake } from './travel-memory-family-photo-intake.mjs'
 import { familyPhotoProductionAdapter } from './travel-memory-family-photo-production-adapter.mjs'
+import { FamilyPhotoWriteError } from './travel-memory-family-photo-r2-io.mjs'
 
 const caseSlug = '202607-chongqing-yangtze-river-memory'
 
@@ -86,9 +87,11 @@ export async function runFamilyPhotoProductionWorker({ root, directory, expected
   } catch (error) {
     receipt = summary(mutationIntent ? 'UNKNOWN' : 'BLOCK',
       mutationIntent ? 'FAMILY_PHOTO_STOP_AFTER_INTENT' : 'FAMILY_PHOTO_STOP_BEFORE_INTENT')
-    if (['admin', 'family', 'reader', 'parent'].includes(error?.keychainStage) &&
-        ['TIMEOUT', 'UNAVAILABLE'].includes(error?.keychainResult)) {
-      receipt.keychain = { stage: error.keychainStage, result: error.keychainResult }
+    const keychainError = error instanceof FamilyPhotoWriteError ? error.cause : error
+    if (error instanceof FamilyPhotoWriteError) receipt.objectWriteFailure = error.diagnostic
+    if (['admin', 'family', 'reader', 'parent'].includes(keychainError?.keychainStage) &&
+        ['TIMEOUT', 'UNAVAILABLE'].includes(keychainError?.keychainResult)) {
+      receipt.keychain = { stage: keychainError.keychainStage, result: keychainError.keychainResult }
     }
   } finally {
     clients?.close()

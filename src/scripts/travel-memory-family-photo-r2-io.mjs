@@ -7,6 +7,24 @@ import { familyPhotoWriterLimits } from './travel-memory-family-photo-writer.mjs
 
 const errorBodyLimit = 8192
 const transientReadErrors = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN'])
+const writeErrorCodes = new Set([
+  'AccessDenied', 'ExpiredToken', 'InvalidAccessKeyId', 'InvalidArgument', 'InvalidRequest', 'InvalidToken',
+  'NoSuchBucket', 'PreconditionFailed', 'SignatureDoesNotMatch', 'SlowDown',
+  'AbortError', 'TimeoutError', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND',
+  ...transientReadErrors,
+])
+
+export class FamilyPhotoWriteError extends Error {
+  constructor(stage, cause, statusCode) {
+    super('BLOCK: private R2 write failed', { cause })
+    const code = [cause?.name, cause?.code].find(value => writeErrorCodes.has(value))
+    this.diagnostic = {
+      stage,
+      ...(Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599 ? { statusCode } : {}),
+      ...(code ? { code } : {}),
+    }
+  }
+}
 
 // The caller supplies independently authenticated clients. This wrapper
 // meters actual dispatches below the SDK, including response/error bytes.
@@ -42,7 +60,9 @@ export async function boundFamilyPhotoR2({ storage, accountId, bucket, objects, 
     let response
     for (let attempt = 0; ; attempt++) {
       try {
+        if (write) active.transportStarted = true
         ;({ response } = await handle(request, options))
+        if (write) active.statusCode = response.statusCode
         break
       } catch (error) {
         // Only settled transport failures before a response are eligible.
@@ -91,6 +111,10 @@ export async function boundFamilyPhotoR2({ storage, accountId, bucket, objects, 
       active = { object, body: input.Body, dispatched: false }
       try {
         return await storage.send(command, options)
+      } catch (error) {
+        if (!write) throw error
+        const stage = active.statusCode !== undefined ? 'response' : active.transportStarted ? 'transport' : 'before-dispatch'
+        throw new FamilyPhotoWriteError(stage, error, active.statusCode)
       } finally {
         active = undefined
       }
