@@ -10,7 +10,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3
 import { manifestHash } from './run-contract.mjs'
 import { superviseFamilyPhotoProduction } from './run-family-photo-production.mjs'
 import { familyPhotoPayloadClient } from './travel-memory-family-photo-payload-io.mjs'
-import { boundFamilyPhotoR2 } from './travel-memory-family-photo-r2-io.mjs'
+import { boundFamilyPhotoR2, FamilyPhotoWriteError } from './travel-memory-family-photo-r2-io.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const accountId = 'a'.repeat(32)
@@ -41,6 +41,40 @@ test('real AWS SDK dispatch is bounded to one conditional PUT, and replay never 
   await assert.rejects(io.send(new GetObjectCommand({ Bucket: bucket, Key: key + '.other' })), /outside scope/)
   assert.deepEqual(io.counters(), { requests: 1, sentBytes: bytes.length, responseBytes: 0 })
   assert.equal(requests, 1)
+})
+
+test('R2 write errors distinguish signing, transport and provider response without logging raw errors', async () => {
+  const privateText = 'synthetic-private-error-detail'
+  for (const [stage, expected] of [
+    ['before-dispatch', { stage: 'before-dispatch' }],
+    ['transport', { stage: 'transport', code: 'ECONNRESET' }],
+    ['response', { stage: 'response', statusCode: 403, code: 'AccessDenied' }],
+  ]) {
+    let requests = 0
+    const storage = new S3Client({ endpoint: 'https://' + accountId + '.r2.cloudflarestorage.com',
+      region: 'auto', forcePathStyle: true, maxAttempts: 1, requestChecksumCalculation: 'WHEN_REQUIRED',
+      async credentials() {
+        if (stage === 'before-dispatch') throw new Error(privateText)
+        return { accessKeyId: 'synthetic', secretAccessKey: 'synthetic' }
+      },
+      requestHandler: { async handle() {
+        requests++
+        if (stage === 'transport') throw Object.assign(new Error(privateText), { code: 'ECONNRESET' })
+        return { response: { statusCode: 403, headers: {},
+          body: Readable.from([Buffer.from('<Error><Code>AccessDenied</Code><Message>' + privateText + '</Message></Error>')]) } }
+      } },
+    })
+    const io = await boundFamilyPhotoR2({ storage, accountId, bucket, objects, phase: 'write', guard })
+    const command = new PutObjectCommand({ Bucket: bucket, Key: key, Body: bytes, ContentLength: bytes.length,
+      ContentType: 'image/jpeg', IfNoneMatch: '*' })
+    await assert.rejects(io.send(command), error => {
+      assert(error instanceof FamilyPhotoWriteError)
+      assert.deepEqual(error.diagnostic, expected)
+      assert(!JSON.stringify(error).includes(privateText))
+      return true
+    })
+    assert.equal(requests, stage === 'before-dispatch' ? 0 : 1)
+  }
 })
 
 test('R2 readback charges excess bytes and fails before returning them to the verifier', async () => {

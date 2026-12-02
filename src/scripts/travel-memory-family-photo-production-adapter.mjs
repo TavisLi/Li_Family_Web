@@ -5,7 +5,7 @@ import { observeFamilyPhotoObjects } from './travel-memory-family-photo-object-r
 
 import { familyPhotoIntakeAdapter } from './travel-memory-family-photo-intake.mjs'
 import { familyPhotoPayloadClient } from './travel-memory-family-photo-payload-io.mjs'
-import { boundFamilyPhotoR2 } from './travel-memory-family-photo-r2-io.mjs'
+import { boundFamilyPhotoR2, FamilyPhotoWriteError } from './travel-memory-family-photo-r2-io.mjs'
 import { familyPhotoWrites } from './travel-memory-family-photo-reconcile.mjs'
 import { familyPhotoWriterBatches, familyPhotoWriterLimits } from './travel-memory-family-photo-writer.mjs'
 
@@ -64,9 +64,14 @@ export async function familyPhotoProductionAdapter({ review, writer, reader, rea
     if (active?.batch !== entry.batch) {
       assert.equal(key, entry.batch.keys[0], 'BLOCK: Writer must start at first object')
       active?.storage.destroy()
-      const credentials = await issueWriter(entry.batch)
-      verifyChild(credentials, entry.batch)
-      assert.notEqual(credentials.accessKeyId, readerCredentials.accessKeyId, 'BLOCK: R2 reader must be independent')
+      let credentials
+      try {
+        credentials = await issueWriter(entry.batch)
+        verifyChild(credentials, entry.batch)
+        assert.notEqual(credentials.accessKeyId, readerCredentials.accessKeyId, 'BLOCK: R2 reader must be independent')
+      } catch (error) {
+        throw new FamilyPhotoWriteError('writer-credential', error)
+      }
       const storage = new S3Client({ ...options, credentials })
       const bound = await boundFamilyPhotoR2({ storage, accountId, bucket, objects: entry.objects, phase: 'write', guard })
       active = { batch: entry.batch, storage, bound }
