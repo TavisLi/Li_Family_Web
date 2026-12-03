@@ -77,7 +77,11 @@ export async function verifyFamilyPhotoHandoffEvidence(root, preparation, handof
   const active = review.plan.batchAssetIds ? projectFamilyPhotoBatch(prepared, ids) : prepared
   const boundFile = async file => {
     assert(path.isAbsolute(file), 'BLOCK: reconciliation input path')
-    const real = await realpath(file)
+    assert(path.isAbsolute(readPlan.checkout ?? ''), 'BLOCK: reconciliation checkout missing')
+    const relative = path.relative(readPlan.checkout, file)
+    assert(relative.startsWith('.travel-media-staging' + path.sep) &&
+      !relative.split(path.sep).includes('..'), 'BLOCK: reconciliation input outside recorded staging')
+    const real = await realpath(path.join(realRoot, relative))
     assert(real.startsWith(realRoot + path.sep + '.travel-media-staging' + path.sep), 'BLOCK: reconciliation input outside staging')
     const item = readPlan.files?.find(entry => entry.file === file)
     assert(item && /^[a-f0-9]{64}$/.test(item.hash), 'BLOCK: reconciliation input not bound')

@@ -69,7 +69,7 @@ export async function fixtureHandoffEvidence(root, directory, writeInputs = true
   await writeFile(readRegistryPath, JSON.stringify(registry))
   const hash = bytes => createHash('sha256').update(bytes).digest('hex')
   const scope = before.media.binding.scope
-  const readPlan = { kind: 'ONE_ATTEMPT_PRODUCTION_READ', case: caseId, target: review.plan.target,
+  const readPlan = { kind: 'ONE_ATTEMPT_PRODUCTION_READ', case: caseId, checkout: root, target: review.plan.target,
     r2: { accountId: scope.accountId, bucket: scope.bucket }, prepared: readPreparedPath, registry: readRegistryPath,
     expectedTotalBytes: active.entries.flatMap(entry => entry.objects).reduce((sum, object) => sum + object.bytes, 0),
     files: [{ file: readPreparedPath, hash: hash(await readFile(readPreparedPath)) },
