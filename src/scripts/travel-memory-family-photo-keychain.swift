@@ -7,11 +7,16 @@ guard CommandLine.arguments.count == 6 else { exit(1) }
 let mode = CommandLine.arguments[1], role = CommandLine.arguments[2]
 let caseId = CommandLine.arguments[3], account = CommandLine.arguments[4]
 let scopeFingerprint = CommandLine.arguments[5]
-guard ["read", "write"].contains(mode), ["parent", "reader"].contains(role),
+let isR2 = ["parent", "reader"].contains(role) && ["read", "write"].contains(mode)
+let isImportRead = ["admin", "family"].contains(role) && mode == "read"
+let isImportPair = role == "import" && mode == "write-pair"
+guard isR2 || isImportRead || isImportPair,
       caseId.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$", options: .regularExpression) != nil,
       account.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", options: .regularExpression) != nil,
       scopeFingerprint.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { exit(1) }
-let service = caseId + ":private-r2-writer-" + (role == "reader" ? "readback" : "parent") + ":" + scopeFingerprint
+func importService(_ actor: String) -> String { caseId + ":import-" + actor + ":" + scopeFingerprint }
+let service = isImportRead ? importService(role) :
+    caseId + ":private-r2-writer-" + (role == "reader" ? "readback" : "parent") + ":" + scopeFingerprint
 #if HANDOFF_FIXTURE
 guard let location = ProcessInfo.processInfo.environment["TA_MEM_FIXTURE_KEYCHAIN"],
       location.hasPrefix("/private/tmp/ta-mem-r2-handoff-prep/") else { exit(1) }
@@ -30,6 +35,32 @@ if mode == "read" {
     exit(0)
 }
 let raw = FileHandle.standardInput.readDataToEndOfFile()
+if isImportPair {
+    guard raw.count <= 512, let values = try? JSONSerialization.jsonObject(with: raw) as? [String: String],
+          Set(values.keys) == ["admin", "family"], values["admin"] != values["family"] else { exit(1) }
+    let roles = ["admin", "family"]
+    let entries = roles.compactMap { actor -> (String, Data)? in
+        guard let token = values[actor], token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+              let data = try? JSONSerialization.data(withJSONObject: ["session": token]) else { return nil }
+        return (importService(actor), data)
+    }
+    guard entries.count == roles.count else { exit(1) }
+    var created: [SecKeychainItem] = []
+    for (name, bytes) in entries {
+        var item: SecKeychainItem?
+        let result: OSStatus = bytes.withUnsafeBytes { data in
+            guard let base = data.baseAddress else { return errSecParam }
+            return SecKeychainAddGenericPassword(keychain, UInt32(name.utf8.count), name,
+                UInt32(account.utf8.count), account, UInt32(bytes.count), base, &item)
+        }
+        guard result == errSecSuccess, let item else {
+            for entry in created.reversed() { _ = SecKeychainItemDelete(entry) }
+            exit(1)
+        }
+        created.append(item)
+    }
+    exit(0)
+}
 guard raw.count <= 512, let value = try? JSONSerialization.jsonObject(with: raw) as? [String: String],
       Set(value.keys) == ["accessKeyId", "secretAccessKey"],
       let access = value["accessKeyId"], let secret = value["secretAccessKey"],

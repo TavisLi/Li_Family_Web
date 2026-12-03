@@ -90,8 +90,8 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   const caseId = 'TA-MEM-REAL-001'
   const host = 'fixture.pooler.supabase.com'
   const shaFixture = 'f'.repeat(64)
-  const expiresAt = new Date(Date.now() + 180000).toISOString()
-  const handoff = { packetPath: directory, packetIdentity: { device: String(item.dev), inode: String(item.ino) }, files,
+  const expiresAt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString()
+  const handoff = { maxLifetimeHours: 168, packetPath: directory, packetIdentity: { device: String(item.dev), inode: String(item.ino) }, files,
     scope: { caseId, accountId: scope.accountId, bucket: scope.bucket, keychainAccount: 'fixture' } }
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Fixture',
     '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', path.join(originals, 'fixture.key'),
@@ -110,7 +110,10 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
     publicAccess: 'OFF', admin: { id: 1, digest: 'a'.repeat(64), expiresAt }, family: { id: 2, digest: 'b'.repeat(64), expiresAt },
     reader: { permission: 'Object Read only', digest: 'c'.repeat(64), expiresAt },
     parent: { permission: 'Object Read & Write', digest: 'd'.repeat(64), expiresAt } }
-  const inputs = { 'case.json': { deploymentSha256: shaFixture, schemaSha256: shaFixture, providerEvidenceSha256: shaFixture,
+  const grant = { admin: credentialEvidence.admin, family: credentialEvidence.family,
+    assetKeys: [batchAssetIds[0].slice(7)], expiresAt: Date.parse(expiresAt) }
+  credentialEvidence.payloadGrantSha256 = sha(raw(grant))
+  const inputs = { 'payload-import-grant.json': grant, 'case.json': { deploymentSha256: shaFixture, schemaSha256: shaFixture, providerEvidenceSha256: shaFixture,
     db: { host, port: 6543, loginRole: 'fixture', effectiveRole: 'fixture' } }, 'review.json': review, 'prepared.json': prepared,
   'registry.json': registry, 'source.md': sourceMarkdown, 'before.json': batchBefore, 'handoff-plan.json': handoff,
   'credential-evidence.json': credentialEvidence, 'select-tls-policy.json': policy, 'ca-review.json': caReview,
@@ -127,10 +130,16 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   handoff.preparation = await fixtureHandoffEvidence(root, directory, false)
   await put('handoff-plan.json', handoff)
   const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString() }
-  const payloadPlan = { case: caseId, scope: handoff.scope, preparation: handoff.preparation }
+  const payloadPlan = { case: caseId, scope: handoff.scope, preparation: handoff.preparation,
+    payloadGrantSha256: credentialEvidence.payloadGrantSha256 }
   await put('payload-handoff-local-plan.json', { ...payloadPlan, preparation: { ...handoff.preparation, commit: shaFixture.slice(0, 40) } })
   await assert.rejects(sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window }), /handoffs disagree/)
   await put('payload-handoff-local-plan.json', payloadPlan)
+  credentialEvidence.admin.expiresAt = new Date(Date.now() + 180000).toISOString()
+  await put('credential-evidence.json', credentialEvidence)
+  await assert.rejects(sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window }))
+  credentialEvidence.admin.expiresAt = expiresAt
+  await put('credential-evidence.json', credentialEvidence)
   const expectedManifest = await sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window })
   const admission = { root, directory, expectedManifest, expectedApproval: 'e'.repeat(64) }
   await assert.rejects(admitFamilyPhotoProduction(admission), { code: 'ENOENT' })

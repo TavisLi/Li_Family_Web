@@ -56,7 +56,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const files = Object.fromEntries(await Promise.all(Object.entries(sources).map(async ([name, file]) => [name, sha(await readFile(file))])))
 const plan = { packetPath: root, packetIdentity: { device: identity.dev.toString(), inode: identity.ino.toString() },
   scope, roles: ['parent', 'reader'], permissions: ['Object Read & Write', 'Object Read only'],
-  maxLifetimeHours: 24, maxHandoffMinutes: 30, s3Requests: 0,
+  maxLifetimeHours: 168, maxHandoffMinutes: 30, s3Requests: 0,
   compilerPath, sdkPath, compilerSha256: compilerBefore, files, preparation }
 const bytes = Buffer.from(JSON.stringify(plan, null, 2) + '\n')
 await writeFile(path.join(root, 'handoff-plan.json'), bytes, { flag: 'wx', mode: 0o600 })

@@ -24,6 +24,18 @@ test('isolated Keychain keeps credentials from two synthetic cases separate', { 
       input, env: { TA_MEM_FIXTURE_KEYCHAIN: keychain }, stdio: ['pipe', 'pipe', 'ignore'], timeout: 10000,
     })
     const value = char => JSON.stringify({ accessKeyId: char.repeat(32), secretAccessKey: char.repeat(64) })
+    const grantId = '9'.repeat(64)
+    const pair = JSON.stringify({ admin: 'a'.repeat(43), family: 'b'.repeat(43) })
+    assert.equal(invoke('write-pair', 'import', 'SYNTHETIC-A', pair, grantId).status, 0)
+    assert.equal(invoke('write-pair', 'import', 'SYNTHETIC-A', pair, grantId).status, 1)
+    assert.equal(invoke('read', 'admin', 'SYNTHETIC-A', undefined, '8'.repeat(64)).status, 1)
+    assert.equal(invoke('read', 'family', 'SYNTHETIC-B', undefined, grantId).status, 1)
+    for (const [role, char] of [['admin', 'a'], ['family', 'b']]) {
+      const result = invoke('read', role, 'SYNTHETIC-A', undefined, grantId)
+      assert.equal(result.status, 0)
+      try { assert.equal(JSON.parse(result.stdout).session, char.repeat(43)) }
+      finally { result.stdout.fill(0) }
+    }
     assert.equal(invoke('write', 'parent', 'SYNTHETIC-A', value('a')).status, 0)
     assert.equal(invoke('write', 'parent', 'SYNTHETIC-B', value('a')).status, 1)
     assert.equal(invoke('write', 'reader', 'SYNTHETIC-A', value('a')).status, 1)

@@ -97,6 +97,7 @@ const files = [
   'src/scripts/travel-memory-family-photo-intake.test.mjs',
   'src/scripts/travel-memory-family-photo-writer.test.mjs',
   'src/scripts/travel-memory-family-photo-production.test.mjs',
+  'src/lib/data/family-photo-import-access.test.ts',
   'src/scripts/travel-memory-family-photo-failure-stage.test.mjs',
   'src/scripts/travel-memory-family-photo-handoff.test.mjs',
   'src/scripts/family-photo-database-credential.test.mjs',

@@ -4,14 +4,19 @@ const host = 'https://li-family-web.vercel.app'
 const maxResponse = 256 * 1024
 const maxRequest = 8192
 const maxPhotos = 842
+const importPath = '/api/family-photo-import'
 
 // The existing Payload REST endpoints authenticate each request and apply
 // collection access. Only one trusted session per role is accepted.
-export async function familyPhotoPayloadClient({ session, role, expectedId, signal, guard, minimumExpiryMs, fetcher = fetch }) {
+export async function familyPhotoPayloadClient({ session, role, expectedId, signal, guard, minimumExpiryMs, grantSha256, fetcher = fetch }) {
   assert(['admin', 'family'].includes(role))
   assert(Number.isSafeInteger(expectedId) && expectedId > 0)
-  assert(typeof session === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(session) &&
+  const scoped = grantSha256 !== undefined
+  if (scoped) assert(/^[a-f0-9]{64}$/.test(grantSha256) && /^[A-Za-z0-9_-]{43}$/.test(session))
+  else assert(typeof session === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(session) &&
     session.length <= 4096)
+  const auth = scoped ? { authorization: 'Bearer ' + session, 'x-family-photo-grant': grantSha256 } :
+    { authorization: 'JWT ' + session }
   const counters = { requests: 0, requestBytes: 0, responseBytes: 0 }
   const cap = role === 'admin' ? 2 * maxPhotos + 1 : maxPhotos + 1
   async function json(url, data) {
@@ -24,7 +29,7 @@ export async function familyPhotoPayloadClient({ session, role, expectedId, sign
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15000)])
     const response = await fetcher(host + url, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { authorization: 'JWT ' + session, accept: 'application/json', 'content-type': 'application/json' },
+      headers: { ...auth, accept: 'application/json', 'content-type': 'application/json' },
       redirect: 'error', signal: requestSignal, body,
     })
     assert(response.body, 'BLOCK: missing Payload response')
@@ -49,7 +54,7 @@ export async function familyPhotoPayloadClient({ session, role, expectedId, sign
     assert.match(response.headers.get('content-type') ?? '', /^application\/json(?:;|$)/i)
     return JSON.parse(Buffer.concat(chunks).toString('utf8'))
   }
-  const { user, exp } = await json('/api/users/me?depth=0&select%5Bid%5D=true&select%5Brole%5D=true')
+  const { user, exp } = await json(scoped ? importPath : '/api/users/me?depth=0&select%5Bid%5D=true&select%5Brole%5D=true')
   assert(user?.id === expectedId && user.role === role && user.collection === 'users', 'BLOCK: Payload session identity drift')
   if (minimumExpiryMs !== undefined) {
     assert(Number.isSafeInteger(exp) && exp * 1000 >= minimumExpiryMs, 'BLOCK: Payload session expires before deadline')
@@ -67,7 +72,7 @@ export async function familyPhotoPayloadClient({ session, role, expectedId, sign
       requireAccess(options, 'admin')
       const key = options.where?.familyAssetKey?.equals
       assert(typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) && options.limit === 2)
-      return json('/api/media?depth=0&limit=2&where%5BfamilyAssetKey%5D%5Bequals%5D=' + key)
+      return json((scoped ? importPath + '?asset=' : '/api/media?depth=0&limit=2&where%5BfamilyAssetKey%5D%5Bequals%5D=') + key)
     },
     async create(options) {
       requireAccess(options, 'admin')
@@ -77,12 +82,16 @@ export async function familyPhotoPayloadClient({ session, role, expectedId, sign
         ['altText', 'familyAssetKey', 'filesize', 'mimeType', 'type'])
       assert(typeof data.familyAssetKey === 'string' && /^[a-f0-9]{64}$/.test(data.familyAssetKey))
       assert(data.type === 'photo' && data.mimeType === 'image/jpeg' && Number.isSafeInteger(data.filesize) && data.filesize > 0)
-      const { doc } = await json('/api/media?depth=0&locale=zh-TW', data)
+      const { doc } = await json(scoped ? importPath : '/api/media?depth=0&locale=zh-TW', data)
       return doc
     },
     async findByID(options) {
       requireAccess(options, 'family')
       assert(options.locale === 'zh-TW' && options.fallbackLocale === false && Number.isSafeInteger(options.id) && options.id > 0)
+      if (scoped) {
+        assert(typeof options.familyAssetKey === 'string' && /^[a-f0-9]{64}$/.test(options.familyAssetKey))
+        return json(importPath + '?asset=' + options.familyAssetKey + '&id=' + options.id)
+      }
       return json('/api/media/' + options.id + '?depth=0&locale=zh-TW&fallback-locale=none')
     },
   }

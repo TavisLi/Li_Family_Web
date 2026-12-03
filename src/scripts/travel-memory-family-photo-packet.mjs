@@ -86,6 +86,7 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     json('before.json'),
   ])
   const preparation = handoff.preparation
+  const scopedPayloadFiles = credentials.payloadGrantSha256 === undefined ? [] : ['payload-import-grant.json']
   assert(preparation && payloadHandoff.case === caseId, 'BLOCK: missing approved handoff evidence')
   assert.deepEqual(payloadHandoff.preparation, preparation, 'BLOCK: credential handoffs disagree on evidence')
   const externalEvidence = [preparation.ci, preparation.reconciliationPlan, preparation.reconciliation]
@@ -93,7 +94,7 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   const externalCa = [policy.ca, policy.sourceReview].filter(item =>
     item.path !== packetPath('server-root.crt') && item.path !== packetPath('ca-review.json'))
   assert.deepEqual(manifest.artifacts.dependencies.map(item => item.path).sort(),
-    [...runtimeFiles, ...packetFiles.map(packetPath), ...externalEvidence.map(item => item.path), ...externalCa.map(item => item.path)].sort(),
+    [...runtimeFiles, ...[...packetFiles, ...scopedPayloadFiles].map(packetPath), ...externalEvidence.map(item => item.path), ...externalCa.map(item => item.path)].sort(),
     'BLOCK: packet dependency closure differs')
   for (const item of externalEvidence) {
     assert(manifest.artifacts.dependencies.some(dep => dep.path === item.path && dep.sha256 === item.sha256),
@@ -133,6 +134,25 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   assert.equal(sha(JSON.stringify(before.media)), plan.evidence.mediaSnapshotSha256)
   assert.equal(sha(JSON.stringify(before.objects)), plan.evidence.objectSnapshotSha256)
   const handoffScope = validateHandoffScope(handoff.scope)
+  if (credentials.payloadGrantSha256 !== undefined) {
+    assert.match(credentials.payloadGrantSha256, digestPattern)
+    assert.equal(payloadHandoff.payloadGrantSha256, credentials.payloadGrantSha256, 'BLOCK: scoped Payload grant drift')
+    const grantBytes = await input('payload-import-grant.json')
+    assert.equal(sha(grantBytes), credentials.payloadGrantSha256, 'BLOCK: scoped Payload configuration drift')
+    const grant = JSON.parse(grantBytes)
+    const keys = new Set(grant.assetKeys)
+    const approvedKeys = new Set(prepared.entries.map(entry => entry.assetId.slice(7)))
+    assert(keys.size === grant.assetKeys.length &&
+      grant.assetKeys.every(key => approvedKeys.has(key)) &&
+      plan.entries.every(entry => keys.has(entry.assetId.slice(7))), 'BLOCK: scoped Payload roster drift')
+    for (const role of ['admin', 'family']) {
+      assert.equal(grant[role].id, credentials[role].id)
+      assert.equal(grant[role].digest, credentials[role].digest)
+      assert.equal(grant.expiresAt, Date.parse(credentials[role].expiresAt))
+    }
+  } else {
+    assert.equal(payloadHandoff.payloadGrantSha256, undefined, 'BLOCK: missing scoped Payload grant')
+  }
   assert.equal(payloadHandoff.scope?.caseId, handoffScope.caseId)
   assert.equal(payloadHandoff.scope?.accountId, handoffScope.accountId)
   assert.equal(payloadHandoff.scope?.bucket, handoffScope.bucket)
@@ -162,6 +182,13 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     assert(Number.isFinite(Date.parse(credentials[kind].expiresAt)) &&
       Date.parse(credentials[kind].expiresAt) >= Date.parse(manifest.approval.validFrom) + limits.deadlineMs,
       'BLOCK: credential does not cover the approved execution duration')
+  }
+  if (credentials.payloadGrantSha256 !== undefined) {
+    assert.equal(handoff.maxLifetimeHours, 168, 'BLOCK: scoped import requires the seven-day R2 plan')
+    const floor = Date.parse(manifest.approval.validFrom) + 24 * 60 * 60 * 1000
+    for (const kind of ['reader', 'parent', 'admin', 'family']) {
+      assert(Date.parse(credentials[kind].expiresAt) >= floor, 'BLOCK: import credentials have less than one day available')
+    }
   }
   assert([credentials.admin.id, credentials.family.id].every(id => Number.isSafeInteger(id) && id > 0))
   assert.notEqual(credentials.admin.id, credentials.family.id)
@@ -253,6 +280,8 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
   const { packageManager } = JSON.parse(await readFile(path.join(root, 'package.json')))
   const review = JSON.parse(await readFile(path.join(directory, 'review.json')))
   const { deadlineMs } = JSON.parse(await readFile(path.join(directory, 'limits.json')))
+  const credentials = JSON.parse(await readFile(path.join(directory, 'credential-evidence.json')))
+  const scopedPayloadFiles = credentials.payloadGrantSha256 === undefined ? [] : ['payload-import-grant.json']
   const { preparation } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
   const policy = JSON.parse(await readFile(path.join(directory, 'select-tls-policy.json')))
   const { scope: handoffScope } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
@@ -273,7 +302,7 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
     artifacts: { executor: { path: packetPath('worker.mjs'), sha256: sha(worker) },
       sql: [{ path: packetPath('observations.sql'), sha256: sha(sql) }],
       backup: await artifact(packetPath('before.json')),
-      dependencies: [...await Promise.all([...runtimeFiles, ...packetFiles.map(packetPath)].map(artifact)),
+      dependencies: [...await Promise.all([...runtimeFiles, ...[...packetFiles, ...scopedPayloadFiles].map(packetPath)].map(artifact)),
         preparation.ci, preparation.reconciliationPlan, preparation.reconciliation,
         ...[policy.ca, policy.sourceReview].filter(item =>
           item.path !== packetPath('server-root.crt') && item.path !== packetPath('ca-review.json'))

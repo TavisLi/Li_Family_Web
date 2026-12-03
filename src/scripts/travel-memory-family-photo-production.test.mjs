@@ -199,3 +199,28 @@ test('Supervisor stops on deadline or output cap and reports uncertainty when th
     assert.equal(saved.automaticRetry, false)
   }
 })
+
+test('scoped Payload credentials use only the dedicated endpoint and require roster keys on readback', async () => {
+  const signal = new AbortController().signal
+  const grantSha256 = 'a'.repeat(64)
+  const familyAssetKey = 'b'.repeat(64)
+  const requests = []
+  const fetcher = async (url, options) => {
+    const path = new URL(url).pathname
+    assert.equal(path, '/api/family-photo-import')
+    assert.equal(options.headers['x-family-photo-grant'], grantSha256)
+    assert.equal(options.headers.authorization, 'Bearer ' + 't'.repeat(43))
+    requests.push(new URL(url).search)
+    return Response.json(requests.length === 1
+      ? { user: { id: 8, role: 'family', collection: 'users' }, exp: 2000000000 }
+      : { id: 9, familyAssetKey })
+  }
+  const payload = await familyPhotoPayloadClient({ session: 't'.repeat(43), role: 'family', expectedId: 8,
+    signal, guard() {}, grantSha256, fetcher })
+  const options = { user: payload.actor, overrideAccess: false, collection: 'media', depth: 0,
+    locale: 'zh-TW', fallbackLocale: false, id: 9 }
+  await assert.rejects(payload.findByID(options))
+  await assert.rejects(payload.create(options))
+  assert.equal((await payload.findByID({ ...options, familyAssetKey })).id, 9)
+  assert.deepEqual(requests, ['', '?asset=' + familyAssetKey + '&id=9'])
+})

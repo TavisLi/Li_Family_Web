@@ -137,7 +137,7 @@ export async function runFamilyPhotoIntake({
     }
     assert(Number.isSafeInteger(mediaId) && mediaId>0,'BLOCK: family Media create unknown')
     guard()
-    const doc = await adapter.readMedia(mediaId,plan.locale)
+    const doc = await adapter.readMedia(mediaId,plan.locale,familyAssetKey)
     assert.equal(doc.id,mediaId)
     assert.equal(doc.familyAssetKey,familyAssetKey)
     assert.equal(doc.altText,entry.altText)
@@ -206,9 +206,9 @@ export async function familyPhotoIntakeAdapter({ bucket, writeStorage, readStora
       const doc = await payload.create({collection:'media',locale,depth:0,data,...writeAuth})
       return doc.id
     },
-    async readMedia(id, locale) {
+    async readMedia(id, locale, familyAssetKey) {
       guard()
-      return readPayload.findByID({collection:'media',id,locale,fallbackLocale:false,depth:0,...readAuth})
+      return readPayload.findByID({collection:'media',id,locale,fallbackLocale:false,depth:0,...(familyAssetKey === undefined ? {} : {familyAssetKey}),...readAuth})
     },
   }
   if (actors) accessControlledAdapters.add(adapter)

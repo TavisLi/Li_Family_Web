@@ -19,22 +19,24 @@ const exec = promisify(execFile)
 const keychainServices = Object.freeze({ admin: 'payload-admin', family: 'payload-family',
   reader: 'private-r2-writer-readback', parent: 'private-r2-writer-parent' })
 
-export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, signal, helper, expectedScope, read = exec }) {
+export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, signal, helper, expectedScope, grantSha256, read = exec }) {
   assert(Object.hasOwn(keychainServices, kind) && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(caseId ?? '') &&
     /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(account ?? '') && /^[a-f0-9]{64}$/.test(digest))
   let buffer
   try {
     const r2 = kind === 'parent' || kind === 'reader'
-    if (r2) {
+    const useHelper = r2 || grantSha256 !== undefined
+    if (useHelper) {
       assert(helper && path.isAbsolute(helper.path) && /^[a-f0-9]{64}$/.test(helper.sha256))
       const scope = validateHandoffScope(helper.scope)
       assert.deepEqual(scope, validateHandoffScope(expectedScope), 'BLOCK: approved scope mismatch')
       assert(scope.caseId === caseId && scope.keychainAccount === account, 'BLOCK: Keychain scope mismatch')
       assert.equal(sha(await readFile(helper.path)), helper.sha256, 'BLOCK: Keychain helper drift')
     }
-    const command = r2 ? helper.path : '/usr/bin/security'
-    const args = r2 ? ['read', kind, caseId, account, handoffScopeFingerprint(helper.scope)] :
-      ['find-generic-password', '-a', account, '-s', caseId + ':' + keychainServices[kind], '-w',
+    const command = useHelper ? helper.path : '/usr/bin/security'
+    const fingerprint = r2 ? handoffScopeFingerprint(helper.scope) : grantSha256
+    const args = useHelper ? ['read', kind, caseId, account, fingerprint] :
+      ['find-generic-password', '-a', account, '-s', caseId + ':' + (grantSha256 ? 'import-' + kind + ':' + grantSha256 : keychainServices[kind]), '-w',
         path.join(homedir(), 'Library/Keychains/login.keychain-db')]
     const result = await read(command, args,
       { encoding: 'buffer', timeout: 120000, maxBuffer: 8192, signal })
@@ -44,6 +46,9 @@ export async function readFamilyPhotoKeychain({ kind, caseId, account, digest, s
     if (kind === 'admin' || kind === 'family') {
       assert.deepEqual(Object.keys(value), ['session'])
       assert.equal(sha(value.session), digest)
+      if (grantSha256 !== undefined) {
+        assert(/^[a-f0-9]{64}$/.test(grantSha256) && /^[A-Za-z0-9_-]{43}$/.test(value.session))
+      }
     } else {
       assert.deepEqual(Object.keys(value).sort(), ['accessKeyId', 'secretAccessKey'])
       assert(/^[a-f0-9]{32}$/.test(value.accessKeyId) && /^[a-f0-9]{64}$/.test(value.secretAccessKey))
@@ -90,6 +95,13 @@ export async function bindFamilyPhotoProductionContext({
   const expectedHandoffScope = { caseId: credentialEvidence.case, accountId: scope.accountId,
     bucket: scope.bucket, keychainAccount: handoffScope.keychainAccount }
   assert.equal(sha(sourceMarkdown), plan.evidence.sourceSha256)
+  const grantSha256 = credentialEvidence.payloadGrantSha256
+  if (grantSha256 !== undefined) {
+    const floor = Math.max(endMs, Date.now() + 24 * 60 * 60 * 1000)
+    for (const kind of ['parent', 'reader', 'admin', 'family']) {
+      assert(Date.parse(credentialEvidence[kind].expiresAt) >= floor, 'BLOCK: import credentials have less than one day available')
+    }
+  }
   const expires = kind => {
     const time = Date.parse(credentialEvidence[kind].expiresAt)
     assert(time >= endMs, 'BLOCK: credential expires before run window ends')
@@ -99,11 +111,11 @@ export async function bindFamilyPhotoProductionContext({
     guard()
     expires(kind)
     return readFamilyPhotoKeychain({ kind, caseId: handoffScope.caseId, account: handoffScope.keychainAccount,
-      digest: credentialEvidence[kind].digest, signal,
-      helper: kind === 'parent' || kind === 'reader' ? keychainHelper : undefined, expectedScope: expectedHandoffScope })
+      digest: credentialEvidence[kind].digest, signal, grantSha256,
+      helper: keychainHelper, expectedScope: expectedHandoffScope })
   }
-  const writer = { id: credentialEvidence.admin.id, ...await read('admin') }
-  const reader = { id: credentialEvidence.family.id, ...await read('family') }
+  const writer = { id: credentialEvidence.admin.id, grantSha256, ...await read('admin') }
+  const reader = { id: credentialEvidence.family.id, grantSha256, ...await read('family') }
   const readerCredentials = await read('reader')
   assert.notEqual(writer.id, reader.id)
   assert.notEqual(credentialEvidence.parent.digest, credentialEvidence.reader.digest)

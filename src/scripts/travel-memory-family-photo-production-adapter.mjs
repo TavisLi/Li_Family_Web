@@ -45,13 +45,15 @@ export async function familyPhotoProductionAdapter({ review, writer, reader, rea
   assert.equal(review.plan.accountId, accountId)
   assert.equal(review.plan.bucket, bucket)
   assert(writer.id !== reader.id && writer.session !== reader.session)
+  assert.equal(writer.grantSha256, reader.grantSha256, 'BLOCK: Payload import grants differ')
   const batches = familyPhotoWriterBatches(review)
   const entries = review.plan.entries
   const objects = entries.flatMap(familyPhotoWrites)
   const byKey = new Map(batches.flatMap((batch, index) => batch.keys.map(key => [key, { batch, objects: familyPhotoWrites(entries[index]) }])))
 
-  const payload = await familyPhotoPayloadClient({ session: writer.session, role: 'admin', expectedId: writer.id, guard, signal, minimumExpiryMs: endMs })
-  const readPayload = await familyPhotoPayloadClient({ session: reader.session, role: 'family', expectedId: reader.id, guard, signal, minimumExpiryMs: endMs })
+  const minimumExpiryMs = writer.grantSha256 ? Math.max(endMs, Date.now() + 24 * 60 * 60 * 1000) : endMs
+  const payload = await familyPhotoPayloadClient({ session: writer.session, role: 'admin', expectedId: writer.id, grantSha256: writer.grantSha256, guard, signal, minimumExpiryMs })
+  const readPayload = await familyPhotoPayloadClient({ session: reader.session, role: 'family', expectedId: reader.id, grantSha256: reader.grantSha256, guard, signal, minimumExpiryMs })
   const readClient = new S3Client({ ...options, credentials: readerCredentials })
   const readStorage = !objects.length ? { config: readClient.config, async send() { throw new Error('BLOCK: no object readback keys') } } : await boundFamilyPhotoR2({ storage: readClient, accountId, bucket, objects, phase: 'readback', guard, retryReads: Boolean(review.plan.batchAssetIds) })
   const attempted = new Set()
