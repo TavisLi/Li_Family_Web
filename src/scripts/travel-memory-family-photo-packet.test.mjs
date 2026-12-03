@@ -116,6 +116,14 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   'credential-evidence.json': credentialEvidence, 'select-tls-policy.json': policy, 'ca-review.json': caReview,
   'original-index.json': { root: originals, registrySha256: sha(raw(registry)), rows }, 'limits.json': { deadlineMs: 5000 } }
   await Promise.all(Object.entries(inputs).map(([name, data]) => put(name, data)))
+  // A reopened handoff retains the previously reviewed TLS policy paths.
+  const previousCa = path.join(originals, 'previous-ca.crt')
+  const previousReview = path.join(originals, 'previous-ca-review.json')
+  await writeFile(previousCa, cert, { mode: 0o600 })
+  await writeFile(previousReview, raw(caReview), { mode: 0o600 })
+  policy.ca.path = path.relative(root, previousCa)
+  policy.sourceReview.path = path.relative(root, previousReview)
+  await put('select-tls-policy.json', policy)
   handoff.preparation = await fixtureHandoffEvidence(root, directory, false)
   await put('handoff-plan.json', handoff)
   const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString() }

@@ -89,8 +89,11 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   assert(preparation && payloadHandoff.case === caseId, 'BLOCK: missing approved handoff evidence')
   assert.deepEqual(payloadHandoff.preparation, preparation, 'BLOCK: credential handoffs disagree on evidence')
   const externalEvidence = [preparation.ci, preparation.reconciliationPlan, preparation.reconciliation]
+  const policy = await json('select-tls-policy.json')
+  const externalCa = [policy.ca, policy.sourceReview].filter(item =>
+    item.path !== packetPath('server-root.crt') && item.path !== packetPath('ca-review.json'))
   assert.deepEqual(manifest.artifacts.dependencies.map(item => item.path).sort(),
-    [...runtimeFiles, ...packetFiles.map(packetPath), ...externalEvidence.map(item => item.path)].sort(),
+    [...runtimeFiles, ...packetFiles.map(packetPath), ...externalEvidence.map(item => item.path), ...externalCa.map(item => item.path)].sort(),
     'BLOCK: packet dependency closure differs')
   for (const item of externalEvidence) {
     assert(manifest.artifacts.dependencies.some(dep => dep.path === item.path && dep.sha256 === item.sha256),
@@ -197,9 +200,8 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     if (verifyOriginals && familyPhotoWrites(entry).length) await loadOriginal(assetId)
   }
   for (const name of ['select-tls-policy.json', 'ca-review.json', 'server-root.crt']) await input(name)
-  const policy = await json('select-tls-policy.json')
-  assert.equal(policy.ca.path, packetPath('server-root.crt'))
-  assert.equal(policy.sourceReview.path, packetPath('ca-review.json'))
+  assert.equal(policy.ca.sha256, sha(await input('server-root.crt')))
+  assert.equal(policy.sourceReview.sha256, sha(await input('ca-review.json')))
   const { db } = config
   assert.match(db.host, /^[a-z0-9-]+\.pooler\.supabase\.com$/)
   assert.match(db.loginRole, /^[a-z_][a-z0-9_]*$/)
@@ -252,6 +254,7 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
   const review = JSON.parse(await readFile(path.join(directory, 'review.json')))
   const { deadlineMs } = JSON.parse(await readFile(path.join(directory, 'limits.json')))
   const { preparation } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
+  const policy = JSON.parse(await readFile(path.join(directory, 'select-tls-policy.json')))
   const { scope: handoffScope } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
   await verifyFamilyPhotoHandoffEvidence(root, preparation, handoffScope)
   assert(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 && deadlineMs <= 10800000)
@@ -271,7 +274,10 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
       sql: [{ path: packetPath('observations.sql'), sha256: sha(sql) }],
       backup: await artifact(packetPath('before.json')),
       dependencies: [...await Promise.all([...runtimeFiles, ...packetFiles.map(packetPath)].map(artifact)),
-        preparation.ci, preparation.reconciliationPlan, preparation.reconciliation] },
+        preparation.ci, preparation.reconciliationPlan, preparation.reconciliation,
+        ...[policy.ca, policy.sourceReview].filter(item =>
+          item.path !== packetPath('server-root.crt') && item.path !== packetPath('ca-review.json'))
+          .map(({ path: file, sha256 }) => ({ path: file, sha256 }))] },
     approval: { action: 'production-media', allowed: ['production-media'],
       excluded: ['production-content', 'production-migration', 'release', 'destructive-cleanup'], validFrom, validUntil },
   }
