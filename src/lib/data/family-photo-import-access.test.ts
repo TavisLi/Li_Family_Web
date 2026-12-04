@@ -6,12 +6,18 @@ import { authorizeFamilyPhotoImport, importDayMs, importDigest } from './family-
 const now = Date.parse('2026-12-03T00:00:00Z')
 const writer = 'w'.repeat(43)
 const reader = 'r'.repeat(43)
-const key = 'a'.repeat(64)
+import { importPhotoBinding, importRoster, verifyImportPhoto, type ImportObjects } from './family-photo-import-roster'
+
+const key = importDigest('photo')
+const objects: ImportObjects = Array.from({ length: 4 }, () => [key, 5])
+const binding = importPhotoBinding(importDigest('Fixture'), null, objects)
+const roster = importRoster([{ key, binding }])
+const proof = roster.proof(key)
 const grant = {
   startsAt: now, expiresAt: now + 7 * importDayMs,
   admin: { id: 1, digest: importDigest(writer) },
   family: { id: 2, digest: importDigest(reader) },
-  assetKeys: [key],
+  rosterRoot: roster.root, campaignSha256: 'c'.repeat(64),
 }
 const raw = JSON.stringify(grant)
 const headers = (token: string, config = raw) => new Headers({
@@ -24,7 +30,7 @@ test('the scoped photo grant identifies independent actors and a fixed roster', 
   assert.equal(a?.role, 'admin')
   assert.equal(b?.role, 'family')
   assert.notEqual(a?.id, b?.id)
-  assert.deepEqual([...a!.assetKeys], [key])
+  assert.equal(verifyImportPhoto(a!.rosterRoot, key, proof), binding)
 })
 
 test('disabled, changed, expired and malformed grants fail admission', () => {
@@ -32,7 +38,7 @@ test('disabled, changed, expired and malformed grants fail admission', () => {
   assert.equal(authorizeFamilyPhotoImport(raw, headers('z'.repeat(43)), now), null)
   assert.equal(authorizeFamilyPhotoImport(raw, headers(writer), grant.expiresAt), null)
   assert.equal(authorizeFamilyPhotoImport(raw, headers(writer), now - 1), null)
-  const changed = JSON.stringify({ ...grant, assetKeys: [key, key] })
+  const changed = JSON.stringify({ ...grant, rosterRoot: 'invalid' })
   assert.equal(authorizeFamilyPhotoImport(changed, headers(writer), now), null)
   assert.equal(authorizeFamilyPhotoImport(changed, headers(writer, changed), now), null)
   const broad = JSON.stringify({ ...grant, expiresAt: now + 8 * importDayMs })
@@ -61,20 +67,36 @@ test('the form-free HTTP path stops out-of-roster writes and resumes with indepe
     },
   })
   let config: string | undefined = active
+  let completeObjects = false
+  let correctBytes = false
   const { GET, POST } = familyPhotoImportHandlers(
-    getClient as unknown as Parameters<typeof familyPhotoImportHandlers>[0], () => config)
+    getClient as unknown as Parameters<typeof familyPhotoImportHandlers>[0], () => config, async objectKey => {
+      assert(objectKey.startsWith('family-media/' + key + '/'))
+      if (!completeObjects && objectKey.endsWith('/large.jpeg')) return null
+      return { body: new Response(correctBytes ? 'photo' : 'wrong').body!, mimeType: 'image/jpeg', bytes: 5 }
+    })
   const post = (token: string, asset: string, extra = {}) => new Request('https://fixture.test/api/family-photo-import', {
-    method: 'POST', headers: { ...Object.fromEntries(headers(token, active)), 'content-type': 'application/json' },
-    body: JSON.stringify({ familyAssetKey: asset, type: 'photo', mimeType: 'image/jpeg', altText: 'Fixture', filesize: 40, ...extra }),
+    method: 'POST', headers: { ...Object.fromEntries(headers(token, active)), 'content-type': 'application/json',
+      'x-family-photo-proof': proof, 'x-family-photo-objects': JSON.stringify(objects) },
+    body: JSON.stringify({ familyAssetKey: asset, type: 'photo', mimeType: 'image/jpeg', altText: 'Fixture', filesize: 5, ...extra }),
   })
   const get = (token: string, asset: string, id = '') => new Request(
-    'https://fixture.test/api/family-photo-import?asset=' + asset + id, { headers: headers(token, active) })
+    'https://fixture.test/api/family-photo-import?asset=' + asset + id, { headers: { ...Object.fromEntries(headers(token, active)), 'x-family-photo-proof': proof } })
 
   assert.equal((await POST(post(reader, key))).status, 404)
   assert.equal((await POST(post(writer, 'b'.repeat(64)))).status, 404)
   assert.equal((await POST(post(writer, key, { filename: 'invalid' }))).status, 404)
   assert.equal((await GET(get(reader, 'b'.repeat(64), '&id=4'))).status, 404)
+  assert.equal((await POST(post(writer, key, { altText: 'Changed' }))).status, 404)
+  assert.equal((await POST(post(writer, key, { sourcePath: 'different.jpeg' }))).status, 404)
+  assert.equal((await POST(post(writer, key, { filesize: 6 }))).status, 404)
   assert.deepEqual(requests, [])
+  assert.equal((await POST(post(writer, key))).status, 409)
+  assert.deepEqual(requests, [])
+  completeObjects = true
+  assert.equal((await POST(post(writer, key))).status, 409)
+  assert.deepEqual(requests, [])
+  correctBytes = true
   assert.deepEqual(await (await GET(get(writer, key))).json(), { docs: [], hasNextPage: false })
   assert.equal((await POST(post(writer, key))).status, 201)
   // A resumed writer observes the existing record and can skip the completed create.
@@ -86,4 +108,16 @@ test('the form-free HTTP path stops out-of-roster writes and resumes with indepe
     { role: 'admin', action: 'find' }, { role: 'admin', action: 'create' },
     { role: 'admin', action: 'find' }, { role: 'family', action: 'find' },
   ])
+})
+
+test('one fixed-size grant covers a roster larger than 842 photos without per-batch setup', () => {
+  const entries = Array.from({ length: 2049 }, (_, i) => ({ key: importDigest(String(i)), binding }))
+  const largeRoster = importRoster(entries)
+  const config = JSON.stringify({ ...grant, rosterRoot: largeRoster.root })
+  const actor = authorizeFamilyPhotoImport(config, headers(writer, config), now)
+  assert(actor && config.length < 512)
+  for (const { key } of [entries[0], entries[1024], entries.at(-1)!]) {
+    assert.equal(verifyImportPhoto(actor.rosterRoot, key, largeRoster.proof(key)), binding)
+    assert.equal(verifyImportPhoto(actor.rosterRoot, importDigest('outside'), largeRoster.proof(key)), null)
+  }
 })

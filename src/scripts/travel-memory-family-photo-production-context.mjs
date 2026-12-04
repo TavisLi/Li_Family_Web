@@ -78,7 +78,7 @@ export async function observeFamilyPhotoBeforeImageStage(stage, signal, operatio
 }
 
 export async function bindFamilyPhotoProductionContext({
-  planPath, review, prepared: fullPrepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, loadOriginal,
+  planPath, review, prepared: fullPrepared, registry, sourceMarkdown, originPlanSlug, makeDb, credentialEvidence, payloadRoster, loadOriginal,
   signal, guard, endMs, saveEvidence, keychainHelper, expectedProtectedState,
 }) {
   const { plan } = review
@@ -136,7 +136,7 @@ export async function bindFamilyPhotoProductionContext({
     return snapshot
   }
   return {
-    planPath, registry, loadOriginal, writer, reader, readerCredentials,
+    planPath, registry, loadOriginal, writer, reader, readerCredentials, payloadRoster,
     async observeCurrent() {
       assert(!before, 'BLOCK: repeated baseline observation')
       const image = await capturePhotoCreateBeforeImage({ prepared, registry, scope, batchAssetIds }, {

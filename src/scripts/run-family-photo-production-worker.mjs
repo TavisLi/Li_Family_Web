@@ -62,7 +62,7 @@ export async function runFamilyPhotoProductionWorker({ root, directory, expected
     assert.equal(review.plan.slug, caseSlug)
     phase = 'authenticated-adapter'
     clients = await familyPhotoProductionAdapter({ review, writer: context.writer, reader: context.reader,
-      readerCredentials: context.readerCredentials, issueWriter: context.issueWriter, guard, signal: controller.signal, endMs })
+      readerCredentials: context.readerCredentials, payloadRoster: context.payloadRoster, issueWriter: context.issueWriter, guard, signal: controller.signal, endMs })
     phase = 'intake'
     await runFamilyPhotoIntake({ environment: 'production', registry, loadOriginal, adapter: clients.adapter,
       authority: { manifest, approval, root, humanSourceVerified: true, planPath, observeCurrent },

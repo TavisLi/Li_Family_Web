@@ -216,7 +216,7 @@ test('scoped Payload credentials use only the dedicated endpoint and require ros
       : { id: 9, familyAssetKey })
   }
   const payload = await familyPhotoPayloadClient({ session: 't'.repeat(43), role: 'family', expectedId: 8,
-    signal, guard() {}, grantSha256, fetcher })
+    signal, guard() {}, grantSha256, proof: key => { assert.equal(key, familyAssetKey); return 'fixture-proof' }, fetcher })
   const options = { user: payload.actor, overrideAccess: false, collection: 'media', depth: 0,
     locale: 'zh-TW', fallbackLocale: false, id: 9 }
   await assert.rejects(payload.findByID(options))

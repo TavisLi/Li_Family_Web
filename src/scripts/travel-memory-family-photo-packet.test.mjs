@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 
 import path from 'node:path'
 import test from 'node:test'
 
+import { importPhotoBinding, importRoster } from '../lib/data/family-photo-import-roster.ts'
 import { familyPhotoObjectKey, familyPhotoVariants } from '../payload/family-media.ts'
 import { admitFamilyPhotoProduction } from './run-family-photo-production.mjs'
 import { fixtureHandoffEvidence } from './fixtures/family-photo-handoff-evidence.mjs'
@@ -110,10 +111,19 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
     publicAccess: 'OFF', admin: { id: 1, digest: 'a'.repeat(64), expiresAt }, family: { id: 2, digest: 'b'.repeat(64), expiresAt },
     reader: { permission: 'Object Read only', digest: 'c'.repeat(64), expiresAt },
     parent: { permission: 'Object Read & Write', digest: 'd'.repeat(64), expiresAt } }
-  const grant = { admin: credentialEvidence.admin, family: credentialEvidence.family,
-    assetKeys: [batchAssetIds[0].slice(7)], expiresAt: Date.parse(expiresAt) }
+  const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: expiresAt }
+  const photo = entries[1]
+  const roster = [{ key: photo.assetId.slice(7), binding: importPhotoBinding(photo.altTextSha256, null,
+    photo.objects.map(({ sha256, bytes }) => [sha256, bytes])) }]
+  const { root: rosterRoot } = importRoster(roster)
+  const campaign = { source: 'Synthetic whole-roster decision', action: 'production-media', target, caseId, rosterRoot,
+    maxAssets: 1, maxObjects: photo.objects.length, maxBytes: photo.objects.reduce((total, object) => total + object.bytes, 0),
+    ...window, revoked: false }
+  const campaignBinding = { path: path.relative(root, path.join(directory, 'campaign.json')), sha256: sha(raw(campaign)) }
+  const grant = { admin: credentialEvidence.admin, family: credentialEvidence.family, rosterRoot,
+    campaignSha256: campaignBinding.sha256, expiresAt: Date.parse(expiresAt) }
   credentialEvidence.payloadGrantSha256 = sha(raw(grant))
-  const inputs = { 'payload-import-grant.json': grant, 'case.json': { deploymentSha256: shaFixture, schemaSha256: shaFixture, providerEvidenceSha256: shaFixture,
+  const inputs = { 'payload-import-grant.json': grant, 'payload-import-roster.json': roster, 'campaign.json': campaign, 'case.json': { deploymentSha256: shaFixture, schemaSha256: shaFixture, providerEvidenceSha256: shaFixture,
     db: { host, port: 6543, loginRole: 'fixture', effectiveRole: 'fixture' } }, 'review.json': review, 'prepared.json': prepared,
   'registry.json': registry, 'source.md': sourceMarkdown, 'before.json': batchBefore, 'handoff-plan.json': handoff,
   'credential-evidence.json': credentialEvidence, 'select-tls-policy.json': policy, 'ca-review.json': caReview,
@@ -129,9 +139,8 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   await put('select-tls-policy.json', policy)
   handoff.preparation = await fixtureHandoffEvidence(root, directory, false)
   await put('handoff-plan.json', handoff)
-  const window = { validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString() }
   const payloadPlan = { case: caseId, scope: handoff.scope, preparation: handoff.preparation,
-    payloadGrantSha256: credentialEvidence.payloadGrantSha256 }
+    payloadGrantSha256: credentialEvidence.payloadGrantSha256, campaign: campaignBinding }
   await put('payload-handoff-local-plan.json', { ...payloadPlan, preparation: { ...handoff.preparation, commit: shaFixture.slice(0, 40) } })
   await assert.rejects(sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window }), /handoffs disagree/)
   await put('payload-handoff-local-plan.json', payloadPlan)
@@ -142,15 +151,16 @@ test('offline seal binds an exact recovery batch and before-image to #105 admiss
   await put('credential-evidence.json', credentialEvidence)
   const expectedManifest = await sealFamilyPhotoPacket({ root, directory, runId: 'synthetic', ...window })
   const admission = { root, directory, expectedManifest, expectedApproval: 'e'.repeat(64) }
-  await assert.rejects(admitFamilyPhotoProduction(admission), { code: 'ENOENT' })
+  await assert.rejects(admitFamilyPhotoProduction(admission), /Human record checksum changed/)
   const manifest = JSON.parse(await readFile(path.join(directory, 'manifest.json')))
   assert.match(manifest.scope.include[1], /1 photos, 1 Media creates, 3 conditional PUTs/)
-  const approval = { source: 'Synthetic fixture decision', manifestSha256: expectedManifest, action: 'production-media',
-    environment: manifest.environment, target, scope: manifest.scope.include, baseline: manifest.scope.baseline,
-    stopConditions: manifest.scope.stopConditions, ...window, revoked: false }
-  await put('approval.json', approval)
-  admission.expectedApproval = sha(raw(approval))
+  const approval = await readFile(path.join(directory, 'approval.json'))
+  assert.equal(JSON.parse(approval).source, campaign.source)
+  admission.expectedApproval = sha(approval)
   await admitFamilyPhotoProduction(admission)
+  await put('campaign.json', { ...campaign, revoked: true })
+  await assert.rejects(admitFamilyPhotoProduction(admission), /artifact bytes changed/)
+  await put('campaign.json', campaign)
   await writeFile(previousReview, '{}')
   await assert.rejects(admitFamilyPhotoProduction(admission), /artifact bytes changed/)
   await writeFile(previousReview, raw(caReview))
