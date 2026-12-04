@@ -6,6 +6,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { assertFamilyPhotoImportApproval, familyPhotoBatchApproval } from './family-photo-import-approval.mjs'
+import { importPhotoBinding, importRoster } from '../lib/data/family-photo-import-roster.ts'
 import { readDatabaseUri } from './family-photo-database-credential.mjs'
 import { MetadataSocket } from './family-photo-metadata-socket.mjs'
 import { loadSelectCa } from './family-photo-select-ca.mjs'
@@ -35,11 +37,12 @@ const root = process.cwd()
 process.exitCode = await runFamilyPhotoProductionWorker({ root, directory, expectedManifest, expectedApproval,
   bind: input => bindFamilyPhotoPacket({ root, directory, ...input }) })
 `
+const scopedPayloadFiles = ['payload-import-grant.json', 'payload-import-roster.json']
 const packetFiles = [...handoffInputNames.filter(name => name !== 'before.json'),
   'credential-evidence.json', 'handoff-plan.json', 'payload-handoff-local-plan.json', 'keychain-helper']
-const runtimeFiles = ['package.json', 'pnpm-lock.yaml', 'tsconfig.json',
+const runtimeFiles = ['src/lib/data/family-photo-import-roster.ts', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json',
   'src/payload/family-media.ts', 'src/payload/payload-types.ts',
-  ...['family-photo-database-credential.mjs', 'family-photo-metadata-socket.mjs', 'family-photo-select-ca.mjs',
+  ...['family-photo-import-approval.mjs', 'family-photo-database-credential.mjs', 'family-photo-metadata-socket.mjs', 'family-photo-select-ca.mjs',
     'family-photo-select-tls.mjs', 'family-photo-handoff-evidence.mjs', 'family-photo-keychain-scope.mjs', 'family-photo-keychain-plan.mjs',
     'family-photo-keychain-form.mjs', 'family-photo-keychain-handoff.mjs', 'travel-memory-family-photo-keychain.swift',
     'issue134-additive-history.mjs', 'issue134-transaction-io.mjs', 'run-contract.mjs', 'run-executor-terminal.mjs',
@@ -86,14 +89,20 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     json('before.json'),
   ])
   const preparation = handoff.preparation
+  const grantFiles = credentials.payloadGrantSha256 === undefined ? [] : scopedPayloadFiles
   assert(preparation && payloadHandoff.case === caseId, 'BLOCK: missing approved handoff evidence')
   assert.deepEqual(payloadHandoff.preparation, preparation, 'BLOCK: credential handoffs disagree on evidence')
   const externalEvidence = [preparation.ci, preparation.reconciliationPlan, preparation.reconciliation]
+  const campaign = payloadHandoff.campaign
+  if (grantFiles.length) {
+    assert(campaign?.path?.startsWith('.travel-media-staging/') && !campaign.path.split('/').includes('..') &&
+      digestPattern.test(campaign.sha256), 'BLOCK: whole-roster approval missing')
+  } else assert.equal(campaign, undefined)
   const policy = await json('select-tls-policy.json')
   const externalCa = [policy.ca, policy.sourceReview].filter(item =>
     item.path !== packetPath('server-root.crt') && item.path !== packetPath('ca-review.json'))
   assert.deepEqual(manifest.artifacts.dependencies.map(item => item.path).sort(),
-    [...runtimeFiles, ...packetFiles.map(packetPath), ...externalEvidence.map(item => item.path), ...externalCa.map(item => item.path)].sort(),
+    [...runtimeFiles, ...[...packetFiles, ...grantFiles].map(packetPath), ...externalEvidence.map(item => item.path), ...externalCa.map(item => item.path), ...(campaign ? [campaign.path] : [])].sort(),
     'BLOCK: packet dependency closure differs')
   for (const item of externalEvidence) {
     assert(manifest.artifacts.dependencies.some(dep => dep.path === item.path && dep.sha256 === item.sha256),
@@ -120,7 +129,7 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   const protectedState = verifyPhotoCreateBeforeImage({ prepared: active, registry, scope, before, batchAssetIds: plan.batchAssetIds })
   assert.equal(protectedState.originId, plan.evidence.originPlanId)
   if (plan.batchAssetIds) {
-    assert.equal(prepared.entries.length, 842, 'BLOCK: full Source roster required')
+    if (!grantFiles.length) assert.equal(prepared.entries.length, 842, 'BLOCK: full Source roster required')
     const rebuilt = buildFamilyPhotoCreateReview({ prepared, registry, scope, sourceMarkdown, sourceSha256: plan.evidence.sourceSha256,
       batchAssetIds: plan.batchAssetIds, mediaSnapshot: before.media, objectSnapshot: before.objects,
       current: { status: 'PASS', rollback: before.media.rollback, target, slug, locale: plan.locale, ownerCount: 0,
@@ -133,6 +142,41 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   assert.equal(sha(JSON.stringify(before.media)), plan.evidence.mediaSnapshotSha256)
   assert.equal(sha(JSON.stringify(before.objects)), plan.evidence.objectSnapshotSha256)
   const handoffScope = validateHandoffScope(handoff.scope)
+  let payloadRoster
+  if (credentials.payloadGrantSha256 !== undefined) {
+    assert.match(credentials.payloadGrantSha256, digestPattern)
+    assert.equal(payloadHandoff.payloadGrantSha256, credentials.payloadGrantSha256, 'BLOCK: scoped Payload grant drift')
+    const grantBytes = await input('payload-import-grant.json')
+    assert.equal(sha(grantBytes), credentials.payloadGrantSha256, 'BLOCK: scoped Payload configuration drift')
+    const grant = JSON.parse(grantBytes)
+    const entries = await json('payload-import-roster.json')
+    payloadRoster = importRoster(entries)
+    assert.equal(payloadRoster.root, grant.rosterRoot, 'BLOCK: scoped Payload roster drift')
+    let objects = 0, bytes = 0
+    for (const { key, binding } of entries) {
+      const photo = photos.get('sha256:' + key)
+      assert(photo && binding === importPhotoBinding(photo.altTextSha256, photo.sourcePath ?? null,
+        photo.objects.map(({ sha256, bytes }) => [sha256, bytes])), 'BLOCK: scoped Payload photo binding drift')
+      objects += photo.objects.length
+      bytes += photo.objects.reduce((total, object) => total + object.bytes, 0)
+    }
+    for (const entry of plan.entries) payloadRoster.proof(entry.assetId.slice(7))
+    assert.equal(grant.campaignSha256, campaign.sha256, 'BLOCK: grant approval drift')
+    assert(manifest.artifacts.dependencies.some(item => item.path === campaign.path && item.sha256 === campaign.sha256),
+      'BLOCK: whole-roster approval not bound')
+    const campaignBytes = await readFile(path.join(root, campaign.path))
+    assert.equal(sha(campaignBytes), campaign.sha256)
+    const whole = JSON.parse(campaignBytes)
+    assertFamilyPhotoImportApproval(whole, { target, caseId, rosterRoot: grant.rosterRoot, assets: entries.length, objects, bytes })
+    familyPhotoBatchApproval(manifest, whole)
+    for (const role of ['admin', 'family']) {
+      assert.equal(grant[role].id, credentials[role].id)
+      assert.equal(grant[role].digest, credentials[role].digest)
+      assert.equal(grant.expiresAt, Date.parse(credentials[role].expiresAt))
+    }
+  } else {
+    assert.equal(payloadHandoff.payloadGrantSha256, undefined, 'BLOCK: missing scoped Payload grant')
+  }
   assert.equal(payloadHandoff.scope?.caseId, handoffScope.caseId)
   assert.equal(payloadHandoff.scope?.accountId, handoffScope.accountId)
   assert.equal(payloadHandoff.scope?.bucket, handoffScope.bucket)
@@ -162,6 +206,13 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
     assert(Number.isFinite(Date.parse(credentials[kind].expiresAt)) &&
       Date.parse(credentials[kind].expiresAt) >= Date.parse(manifest.approval.validFrom) + limits.deadlineMs,
       'BLOCK: credential does not cover the approved execution duration')
+  }
+  if (credentials.payloadGrantSha256 !== undefined) {
+    assert.equal(handoff.maxLifetimeHours, 168, 'BLOCK: scoped import requires the seven-day R2 plan')
+    const floor = Date.parse(manifest.approval.validFrom) + 24 * 60 * 60 * 1000
+    for (const kind of ['reader', 'parent', 'admin', 'family']) {
+      assert(Date.parse(credentials[kind].expiresAt) >= floor, 'BLOCK: import credentials have less than one day available')
+    }
   }
   assert([credentials.admin.id, credentials.family.id].every(id => Number.isSafeInteger(id) && id > 0))
   assert.notEqual(credentials.admin.id, credentials.family.id)
@@ -213,7 +264,7 @@ async function checkedCase({ root, directory, manifest, verifyOriginals = false 
   const exampleUri = prepareSelectDatabaseUri(`postgresql://${db.loginRole}.${scope.target.projectRef}:fixture@${db.host}:${db.port}/postgres`)
   await loadSelectCa(manifest, root, exampleUri)
   return { planPath: path.join(relative, 'review.json'), review, prepared, registry, sourceMarkdown, originPlanSlug,
-    credentialEvidence: credentials, keychainHelper: { path: path.join(directory, 'keychain-helper'), sha256: sha(helper), scope: handoffScope },
+    credentialEvidence: credentials, payloadRoster, keychainHelper: { path: path.join(directory, 'keychain-helper'), sha256: sha(helper), scope: handoffScope },
     loadOriginal, protectedState, db }
 }
 
@@ -253,6 +304,10 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
   const { packageManager } = JSON.parse(await readFile(path.join(root, 'package.json')))
   const review = JSON.parse(await readFile(path.join(directory, 'review.json')))
   const { deadlineMs } = JSON.parse(await readFile(path.join(directory, 'limits.json')))
+  const credentials = JSON.parse(await readFile(path.join(directory, 'credential-evidence.json')))
+  const grantFiles = credentials.payloadGrantSha256 === undefined ? [] : scopedPayloadFiles
+  const payloadPlan = JSON.parse(await readFile(path.join(directory, 'payload-handoff-local-plan.json')))
+  const campaign = grantFiles.length ? payloadPlan.campaign : undefined
   const { preparation } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
   const policy = JSON.parse(await readFile(path.join(directory, 'select-tls-policy.json')))
   const { scope: handoffScope } = JSON.parse(await readFile(path.join(directory, 'handoff-plan.json')))
@@ -273,8 +328,9 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
     artifacts: { executor: { path: packetPath('worker.mjs'), sha256: sha(worker) },
       sql: [{ path: packetPath('observations.sql'), sha256: sha(sql) }],
       backup: await artifact(packetPath('before.json')),
-      dependencies: [...await Promise.all([...runtimeFiles, ...packetFiles.map(packetPath)].map(artifact)),
+      dependencies: [...await Promise.all([...runtimeFiles, ...[...packetFiles, ...grantFiles].map(packetPath)].map(artifact)),
         preparation.ci, preparation.reconciliationPlan, preparation.reconciliation,
+        ...(campaign ? [campaign] : []),
         ...[policy.ca, policy.sourceReview].filter(item =>
           item.path !== packetPath('server-root.crt') && item.path !== packetPath('ca-review.json'))
           .map(({ path: file, sha256 }) => ({ path: file, sha256 }))] },
@@ -288,6 +344,12 @@ export async function sealFamilyPhotoPacket({ root, directory, runId, validFrom,
   await verifyManifestFiles(manifest, root)
   await output('ledger.json', JSON.stringify({ version: 1, runId, manifestSha256, events: [] }) + '\n')
   await output('manifest.json', JSON.stringify(manifest, null, 2) + '\n')
+  if (campaign) {
+    const bytes = await readFile(path.join(root, campaign.path))
+    assert.equal(sha(bytes), campaign.sha256)
+    const approval = familyPhotoBatchApproval(manifest, JSON.parse(bytes))
+    await output('approval.json', JSON.stringify(approval, null, 2) + '\n')
+  }
   return manifestSha256
 }
 

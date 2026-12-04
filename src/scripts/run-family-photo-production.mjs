@@ -6,6 +6,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 
+import { familyPhotoBatchApproval } from './family-photo-import-approval.mjs'
 import { evaluateAuthorization, manifestHash, verifyManifestFiles } from './run-contract.mjs'
 import { terminalDecision, terminalLedgerState } from './run-executor-terminal.mjs'
 
@@ -46,6 +47,21 @@ export async function admitFamilyPhotoProduction({ root, directory, expectedMani
   assert.equal(sha256(bytes), expectedApproval, 'BLOCK: Human record checksum changed')
   const approval = JSON.parse(bytes)
   assert(evaluateAuthorization(manifest, approval).recordMatches, 'BLOCK: invalid or expired approval')
+  const payloadPlanPath = path.join(relative, 'payload-handoff-local-plan.json')
+  const payloadPlanBinding = manifest.artifacts.dependencies.find(({ path: file }) => file === payloadPlanPath)
+  if (payloadPlanBinding) {
+    const payloadPlanBytes = await read('payload-handoff-local-plan.json')
+    assert.equal(sha256(payloadPlanBytes), payloadPlanBinding.sha256)
+    const payloadPlan = JSON.parse(payloadPlanBytes)
+    if (payloadPlan.payloadGrantSha256 !== undefined) {
+      const campaign = payloadPlan.campaign
+      assert(campaign && manifest.artifacts.dependencies.some(item => item.path === campaign.path && item.sha256 === campaign.sha256),
+        'BLOCK: whole-roster approval not bound')
+      const campaignBytes = await readFile(path.join(root, campaign.path))
+      assert.equal(sha256(campaignBytes), campaign.sha256)
+      assert.deepEqual(approval, familyPhotoBatchApproval(manifest, JSON.parse(campaignBytes)))
+    }
+  }
   const limitBytes = await read('limits.json')
   assert.equal(sha256(limitBytes), manifest.artifacts.dependencies.find(({ path: file }) => file === limitArtifact).sha256)
   const { deadlineMs } = JSON.parse(limitBytes)

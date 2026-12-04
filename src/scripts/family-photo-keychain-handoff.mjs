@@ -27,7 +27,7 @@ try {
     'BLOCK: packet directory replaced')
   assert.deepEqual(plan.roles, ['parent', 'reader'])
   assert.deepEqual(plan.permissions, ['Object Read & Write', 'Object Read only'])
-  assert.equal(plan.maxLifetimeHours, 24)
+  assert([24, 168].includes(plan.maxLifetimeHours), 'BLOCK: unreviewed credential lifetime')
   assert.equal(plan.maxHandoffMinutes, 30)
   assert.equal(plan.s3Requests, 0)
   assert(pattern.test(plan.compilerSha256 ?? ''))

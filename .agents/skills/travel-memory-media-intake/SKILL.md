@@ -76,6 +76,8 @@ R2 觀測可由已批准的讀取入口呼叫 `observeFamilyPhotoObjects`。呼�
 
 同一趟回憶的整份已批准照片名冊，最多只安排一次需 Human 操作的登入或身分驗證。分批、續跑與範圍內的憑證更新由執行器處理。TA-MEM-REAL-001 的新入口須使用免登入表單的專用匯入身分。專用寫入及獨立讀回憑證預設七天，首次啟動及續跑時應有至少 24 小時的可用時間，且涵蓋整批執行與啟停緩衝。執行器可在已批准身分、範圍、總預算及期限內自行維持效期。逐項憑證由執行器取得時可採短效。若現有入口或供應商無法提供此效期，先修正憑證接線再安排執行。
 
+免表單入口依整份剩餘名冊與兩個已核對的 Payload 角色 ID 準備。以 `node --import tsx src/scripts/prepare-family-photo-import-identity.mjs <封包絕對路徑> <名冊絕對路徑> <名冊SHA> <Admin ID> <Family ID> --inspect` 取得整批批准所需的名冊根雜湊、資產、物件與位元組總額。取得已核對的 Human 決策後，把 `--inspect` 換成批准檔絕對路徑及其 SHA。工具以已審證據核對批准，將兩枚憑證一次存入本機鑰匙圈，輸出角色證據、私有雜湊名冊及固定大小的 `payload-import-grant.json`。正式啟用時按已批准範圍以設定原始 bytes 配置 `FAMILY_PHOTO_IMPORT_GRANT`。服務端在新增 Media 前驗證逐張名冊證明、欄位及四個私有物件；獨立讀回沿用原入口控制。各批繼續綁定同一份 Human 批准並產出精確子批封包，已有逐張驗收證據可沿用。
+
 每批依 #105 [執行契約](../../../docs/phase-artifacts/issue-105/slice-1-run-contract.md#exact-production-media-approval-window) 完成當期唯讀對帳、恢復判定、精確清單、before-image、Writer 上限、已審 commit 的 CI 與其餘離線輸入，再申請專用匯入身分或核對現有身分能否沿用。適用舊式表單交接的案件中，兩種計畫共用 `preparation`。`commit` 是已審 SHA，`ci` 是已保存的 GitHub CI workflow run JSON，`reconciliationPlan` 與 `reconciliation` 分別指向對帳計畫與 PASS 收據，`inputs` 按 [核驗工具](../../../src/scripts/family-photo-handoff-evidence.mjs) 的檔名列出離線輸入。各檔案參照均為 `{path, sha256}`，路徑相對於 repo 且在私有 staging 內。入口在開表單與登入／寫入鑰匙圈前重新核對。有漂移或 UNKNOWN 即停。
 
 如其他案件另有批准採用表單，交接批准預設有效七天且只允許一次，表單開啟後最多 30 分鐘。交接成功後讀回角色並核對期限，確認憑證覆蓋執行時間及啟停緩衝，再以同一組證據指紋封存正式封包，申請獨立的 Production media 批准。
