@@ -147,6 +147,7 @@ export async function readFamilyMediaSnapshot({ Client, client, raw, binding, pr
   const remaining = () => Math.floor(deadline - performance.now())
   const counters = { queries: 0, roundTrips: 0, responseBytes: 0 }
   let warning = false, disconnected = false, started = false, closed = false
+  let step = 'admission'
   let rollback = 'NOT_STARTED', failure, observations, protectedState
   const guard = () => {
     authorize()
@@ -168,7 +169,7 @@ export async function readFamilyMediaSnapshot({ Client, client, raw, binding, pr
     watchdog = setTimeout(() => {
       disconnected = true
       raw?.destroy()
-      reject(new Error('BLOCK: Media deadline'))
+      reject(Object.assign(new Error('BLOCK: Media deadline'), { code: 'ETIMEDOUT' }))
     }, 45000)
   })
   const withinDeadline = operation => Promise.race([operation, expired])
@@ -191,15 +192,24 @@ export async function readFamilyMediaSnapshot({ Client, client, raw, binding, pr
     })
     assert(raw?.cap === responseByteCap && raw === client.connection.stream, 'BLOCK: Media hard wire cap missing')
     started = true
+    step = 'connect'
     await withinDeadline(client.connect())
+    step = 'tls'
     assert.equal(await withinDeadline(verifyPeer(client, scope.target)), true, 'BLOCK: Media peer unverified')
+    step = 'transaction'
     await run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     await run("SET LOCAL statement_timeout = '5s'")
     await run("SET LOCAL lock_timeout = '1s'")
     await run('SET LOCAL search_path = pg_catalog')
+    step = 'visibility'
     observations = await observeFamilyMedia({ entries, slug: scope.slug, locale: scope.locale, query: run, guard,
-      verifyVisibility: () => verifyFamilyMediaVisibility({ ...reader, query: run }) })
+      async verifyVisibility() {
+        await verifyFamilyMediaVisibility({ ...reader, query: run })
+        step = 'roster'
+        return true
+      } })
     if (observeProtected) {
+      step = 'protected-state'
       let used = false
       protectedState = await observeProtected(async (text, values) => {
         assert(!used, 'BLOCK: protected observation query budget')
@@ -227,9 +237,16 @@ export async function readFamilyMediaSnapshot({ Client, client, raw, binding, pr
     catch { /* unconfirmed close prevents snapshot use */ }
     finally { clearTimeout(watchdog); observer.restore(); raw?.destroy() }
   }
-  if (!closed || rollback === 'UNKNOWN') return { status: 'UNKNOWN', rollback, counters }
-  if (failure || warning || disconnected || signal?.aborted || !observations || rollback !== 'CONFIRMED') {
-    return { status: 'BLOCK', rollback, counters }
+  const uncertain = !closed || rollback === 'UNKNOWN'
+  if (uncertain || failure || warning || disconnected || signal?.aborted || !observations || rollback !== 'CONFIRMED') {
+    const reason = signal?.aborted ? 'RUN_ABORTED'
+      : warning ? 'SERVER_NOTICE'
+      : failure?.code === '42501' ? 'PERMISSION_DENIED'
+      : failure?.code === '57014' || failure?.code === 'ETIMEDOUT' ? 'TIMEOUT_OR_CANCELLED'
+      : disconnected ? 'CONNECTION_LOST'
+      : failure?.name === 'AssertionError' ? 'CHECK_FAILED' : 'UNAVAILABLE'
+    const diagnostic = { step: failure ? step : rollback === 'UNKNOWN' ? 'rollback' : !closed ? 'close' : step, reason }
+    return { status: uncertain ? 'UNKNOWN' : 'BLOCK', rollback, counters, diagnostic }
   }
   return { status: 'PASS', rollback, counters, binding, entries: observations, ...(observeProtected ? { protectedState } : {}) }
 }
