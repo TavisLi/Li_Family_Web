@@ -20,3 +20,15 @@ test('prewrite failure records only the failed stage and sanitized reason', asyn
   await assert.rejects(observeFamilyPhotoBeforeImageStage('r2-observation', controller.signal, async () => { throw new Error() }),
     actual => actual.beforeImageFailure.reason === 'RUN_ABORTED')
 })
+
+test('the Media stop carries bounded diagnostics without the cause message', async () => {
+  const media = { step: 'visibility', reason: 'PERMISSION_DENIED', status: 'BLOCK',
+    rollback: 'CONFIRMED', roundTrips: 6 }
+  const error = Object.assign(new Error('private Media details'), { mediaDiagnostic: media })
+  await assert.rejects(observeFamilyPhotoBeforeImageStage('media-observation', new AbortController().signal,
+    async () => { throw error }), actual => {
+    assert.deepEqual(actual.beforeImageFailure, { stage: 'media-observation', reason: 'UNAVAILABLE', media })
+    assert(!JSON.stringify(actual.beforeImageFailure).includes('private'))
+    return true
+  })
+})

@@ -73,7 +73,7 @@ export async function observeFamilyPhotoBeforeImageStage(stage, signal, operatio
       : error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT' ? 'TIMEOUT'
       : error?.name === 'AssertionError' ? 'CHECK_FAILED' : 'UNAVAILABLE'
     throw Object.assign(new Error('BLOCK: before-image observation failed', { cause: error }),
-      { beforeImageFailure: { stage, reason } })
+      { beforeImageFailure: { stage, reason, ...(error?.mediaDiagnostic ? { media: error.mediaDiagnostic } : {}) } })
   }
 }
 
@@ -132,7 +132,12 @@ export async function bindFamilyPhotoProductionContext({
     guard()
     const snapshot = await readFamilyMediaSnapshot({ ...await makeDb(), prepared, registry, binding, authorize: guard, signal,
       observeProtected: familyPhotoProtectedObserver({ slug: plan.slug, originSlug: originPlanSlug, originId, addedIds }) })
-    assert(snapshot.status === 'PASS' && snapshot.rollback === 'CONFIRMED')
+    if (snapshot.status !== 'PASS' || snapshot.rollback !== 'CONFIRMED') {
+      throw Object.assign(new Error('BLOCK: Media snapshot unverified'), {
+        mediaDiagnostic: { ...snapshot.diagnostic, status: snapshot.status, rollback: snapshot.rollback,
+          roundTrips: snapshot.counters.roundTrips },
+      })
+    }
     return snapshot
   }
   return {

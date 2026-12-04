@@ -142,6 +142,7 @@ test('the bounded Media session admits only the bound roster and requires wire-c
     client: Object.assign(new Client(), { rollbackState }), authorize() {}, verifyPeer: () => true, ...extra })
   const drift = await run('I', { binding: { ...binding, registrySha256: '0'.repeat(64) } })
   assert.equal(drift.status, 'BLOCK')
+  assert.deepEqual(drift.diagnostic, { step: 'admission', reason: 'CHECK_FAILED' })
   assert.deepEqual(sent, [])
   const accepted = await run('I')
   assert.equal(accepted.status, 'PASS')
@@ -161,6 +162,14 @@ test('the bounded Media session admits only the bound roster and requires wire-c
   const unknown = await run('T')
   assert.equal(unknown.status, 'UNKNOWN')
   assert.equal(unknown.entries, undefined)
+  assert.equal(unknown.diagnostic.step, 'rollback')
+  const rejected = await run('I', { verifyPeer() {
+    throw new assert.AssertionError({ message: 'private TLS details' })
+  } })
+  assert.equal(rejected.status, 'BLOCK')
+  assert.deepEqual(rejected.diagnostic, { step: 'tls', reason: 'CHECK_FAILED' })
+  assert.equal(rejected.counters.roundTrips, 0)
+  assert(!JSON.stringify(rejected).includes('private'))
 })
 
 test('Media visibility denial and incomplete result coverage never produce absence', async () => {

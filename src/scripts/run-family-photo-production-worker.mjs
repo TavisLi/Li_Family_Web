@@ -92,7 +92,7 @@ export async function runFamilyPhotoProductionWorker({ root, directory, expected
     const failure = error?.beforeImageFailure
     if (['r2-observation', 'media-observation', 'save-evidence'].includes(failure?.stage) &&
         ['RUN_ABORTED', 'TIMEOUT', 'CHECK_FAILED', 'UNAVAILABLE'].includes(failure?.reason)) {
-      receipt.beforeImageFailure = { stage: failure.stage, reason: failure.reason }
+      receipt.beforeImageFailure = { stage: failure.stage, reason: failure.reason, ...(failure.media ? { media: failure.media } : {}) }
     }
     if (['admin', 'family', 'reader', 'parent'].includes(keychainError?.keychainStage) &&
         ['TIMEOUT', 'UNAVAILABLE'].includes(keychainError?.keychainResult)) {
