@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
 import { familyPhotoProtectedObserver, familyPhotoPreservationReadback } from './travel-memory-family-photo-preservation.mjs'
-import { readFamilyPhotoKeychain } from './travel-memory-family-photo-production-context.mjs'
+import { familyPhotoObjectKey, familyPhotoVariants } from '../payload/family-media.ts'
+import { bindFamilyPhotoProductionContext, readFamilyPhotoKeychain } from './travel-memory-family-photo-production-context.mjs'
 import { handoffScopeFingerprint } from './family-photo-keychain-scope.mjs'
 
 const hash = value => createHash('sha256').update(value).digest('hex')
@@ -80,4 +81,55 @@ test('protected snapshots reject ownership or visibility drift and unapproved ex
   const before = { status: 'PASS', rollback: 'CONFIRMED', protectedState: snapshot }
   assert.throws(() => familyPhotoPreservationReadback({ before,
     after: { ...before, protectedState: { ...snapshot, protectedSha256: hash('changed') } } }), /protected data changed/)
+})
+
+test('the scoped Writer is read during bootstrap and cannot sign before the before-image', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'family-photo-writer-bootstrap-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'helper')
+  const sessions = { admin: 'a'.repeat(43), family: 'f'.repeat(43) }
+  const r2 = { reader: '1'.repeat(32), parent: '2'.repeat(32) }
+  const script = `#!/bin/sh
+printf '%s\\n' "$2" >> "$0.calls"
+case "$2" in
+  admin) printf '%s' '${JSON.stringify({ session: sessions.admin })}' ;;
+  family) printf '%s' '${JSON.stringify({ session: sessions.family })}' ;;
+  reader) printf '%s' '${JSON.stringify({ accessKeyId: r2.reader, secretAccessKey: 'a'.repeat(64) })}' ;;
+  parent) test ! -e "$0.block-parent" || exit 1
+    printf '%s' '${JSON.stringify({ accessKeyId: r2.parent, secretAccessKey: 'b'.repeat(64) })}' ;;
+  *) exit 1 ;;
+esac
+`
+  await writeFile(file, script, { mode: 0o700 })
+  const scope = { caseId: 'SYNTHETIC-BOOTSTRAP', accountId: '4c01c77e704e10d493bdc1912bb12076',
+    bucket: 'li-family-web-family-media-prod', keychainAccount: 'fixture-user' }
+  const assetHash = 'c'.repeat(64), assetId = 'sha256:' + assetHash
+  const objects = familyPhotoVariants.map(variant => ({ variant, key: familyPhotoObjectKey(assetHash, variant),
+    bytes: 1, sha256: assetHash, mimeType: 'image/jpeg' }))
+  const keys = objects.map(object => object.key)
+  const expiresAt = new Date(Date.now() + 2 * 86400000).toISOString()
+  const evidence = value => ({ digest: hash(value), expiresAt })
+  const review = { status: 'READY_FOR_REVIEW', limits: { storagePuts: 4, mediaCreates: 1, uploadBytes: 4 },
+    counts: { BLOCK_CONFLICT: 0, UNKNOWN: 0, REUSE_MEDIA: 0, REVIEW_CREATE: 1, REVIEW_RECOVERY: 0 },
+    writerScope: { accountId: scope.accountId, bucket: scope.bucket, actions: ['PutObject'], objectPaths: keys },
+    plan: { target: 'iujasyrvypdcmkmorcud/postgres/public', slug: 'fixture-memory', locale: 'zh-TW',
+      mode: 'family-photo-create', environment: 'production', ...scope,
+      evidence: { sourceSha256: hash('fixture source'), originPlanId: 9 },
+      batchAssetIds: [assetId], entries: [{ assetId, objects, missingKeys: keys, existingMediaId: null }] } }
+  const noRemote = () => assert.fail('bootstrap must not access remote data')
+  const input = { review, prepared: { entries: [{ assetId, objects }] }, registry: {}, sourceMarkdown: 'fixture source',
+    signal: new AbortController().signal, guard() {}, makeDb: noRemote, saveEvidence: noRemote, endMs: Date.now() + 60000,
+    keychainHelper: { scope, path: file, sha256: hash(script) },
+    credentialEvidence: { case: scope.caseId, payloadGrantSha256: 'd'.repeat(64),
+      admin: { id: 1, ...evidence(sessions.admin) }, family: { id: 2, ...evidence(sessions.family) },
+      reader: evidence(r2.reader), parent: evidence(r2.parent) } }
+
+  await writeFile(file + '.block-parent', '')
+  await assert.rejects(bindFamilyPhotoProductionContext(input), { keychainStage: 'parent', keychainResult: 'UNAVAILABLE' })
+  await rm(file + '.block-parent')
+  const context = await bindFamilyPhotoProductionContext(input)
+  t.after(() => context.close())
+  assert.equal(Object.hasOwn(context, 'parent'), false)
+  await assert.rejects(context.issueWriter({ assetId, keys, bytes: 4 }), { name: 'AssertionError' })
+  assert.equal(await readFile(file + '.calls', 'utf8'), 'admin\nfamily\nreader\nparent\nadmin\nfamily\nreader\nparent\n')
 })
