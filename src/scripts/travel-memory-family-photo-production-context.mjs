@@ -126,7 +126,6 @@ export async function bindFamilyPhotoProductionContext({
   const issued = new Set()
   const originId = plan.evidence.originPlanId
   let before
-  let parent
   const observe = (stage, operation) => observeFamilyPhotoBeforeImageStage(stage, signal, operation)
   const capture = async addedIds => {
     guard()
@@ -140,6 +139,11 @@ export async function bindFamilyPhotoProductionContext({
     }
     return snapshot
   }
+  // Complete local Keychain access before the potentially long read-only baseline.
+  // The parent stays private to this closure and cannot sign before admission.
+  const parent = review.limits.storagePuts > 0 ? await read('parent').then(loaded => ({
+    accessKeyId: loaded.accessKeyId, secretAccessKey: Buffer.from(loaded.secretAccessKey, 'utf8'),
+  })) : undefined
   return {
     planPath, registry, loadOriginal, writer, reader, readerCredentials, payloadRoster,
     async observeCurrent() {
@@ -158,13 +162,9 @@ export async function bindFamilyPhotoProductionContext({
         mediaSnapshot: before, objectSnapshot: image.objects })
     },
     async issueWriter(batch) {
-      assert(before && !issued.has(batch.assetId))
+      assert(before && parent && !issued.has(batch.assetId))
       const allowed = roster.get(batch.assetId)
       assert.deepEqual(batch, allowed, 'BLOCK: issuer cannot expand approved paths')
-      if (!parent) {
-        const loaded = await read('parent')
-        parent = { accessKeyId: loaded.accessKeyId, secretAccessKey: Buffer.from(loaded.secretAccessKey, 'utf8') }
-      }
       guard()
       issued.add(batch.assetId)
       return signFamilyPhotoWriter({ accountId: scope.accountId, bucket: scope.bucket, batch: allowed, parent,
