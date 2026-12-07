@@ -240,7 +240,9 @@ test('oversize content is discarded and a conflicting object cannot yield hash e
   assert.deepEqual(observations[0], { assetId, key: entry.objects[0].key, state: 'CONFLICT' })
 })
 
-test('supervisor runs one bound family fixture with isolated in-memory writer and readback', async t => {
+for (const cancel of [false, true]) test(cancel
+  ? 'cancellation at the last checkpoint prevents two-batch launch and PASS receipt'
+  : 'supervisor runs one bound family fixture with isolated in-memory writer and readback', async t => {
   const root = process.cwd()
   const directory = await mkdtemp(path.join(root, '.family-fixture-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -262,16 +264,47 @@ test('supervisor runs one bound family fixture with isolated in-memory writer an
   const read = async name => JSON.parse(await readFile(path.join(directory, name), 'utf8'))
   const manifest = await read('manifest.json')
   manifest.target = 'local-family-fixture'
+  manifest.runtime.node = process.versions.node
   manifest.runtime.bootstrap.envNames = []
   manifest.scope.expectedEffects = ['local-family-private-intake']
   const names = ['src/scripts/family-private-intake-rehearsal.mjs', 'src/scripts/travel-memory-family-photo-intake.mjs',
     'src/scripts/travel-memory-family-photo-object-read.mjs', 'src/scripts/travel-memory-media-registry.ts',
     'src/scripts/travel-memory-media-transfer.mjs', 'src/payload/family-media.ts', path.relative(root, fixturePath)]
+  if (cancel) names.push('src/scripts/travel-memory-rehearsal-two-batch-fixture.mjs',
+    'src/scripts/travel-memory-rehearsal-two-batch-fixture.sh')
   for (const name of names) manifest.artifacts.dependencies.push({ path: name, sha256: digest(await readFile(path.join(root, name))) })
   const ledger = await read('ledger.json')
   ledger.manifestSha256 = manifestHash(manifest)
   await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(manifest))
   await writeFile(path.join(directory, 'ledger.json'), JSON.stringify(ledger))
+  if (cancel) {
+    const preload = `
+      import fs from 'node:fs/promises'
+      import child from 'node:child_process'
+      import { syncBuiltinESMExports } from 'node:module'
+      const write = fs.writeFile
+      fs.writeFile = async (file, value, options) => {
+        await write(file, value, options)
+        if (file.endsWith('checkpoints.jsonl') && options.flag === 'a' && JSON.parse(value).stage === 'VERIFIED') {
+          console.log('checkpoint cancelled')
+          process.emit('SIGTERM')
+        }
+      }
+      child.spawn = () => {
+        console.log('unexpected fixture launch')
+        throw Error('cancelled fixture launched')
+      }
+      syncBuiltinESMExports()
+    `
+    const injected = spawnSync(process.execPath, ['--import', 'tsx',
+      '--import', 'data:text/javascript,' + encodeURIComponent(preload),
+      'src/scripts/family-private-intake-rehearsal.mjs', directory], { cwd: root, encoding: 'utf8' })
+    assert.match(injected.stdout, /checkpoint cancelled/, injected.stderr)
+    assert.doesNotMatch(injected.stdout, /unexpected fixture launch/)
+    assert.equal(injected.status, 1, injected.stderr)
+    assert.equal((await read('receipt.json')).status, 'BLOCK')
+    return
+  }
   const result = spawnSync(process.execPath, ['src/scripts/run-local-session.mjs', directory], { cwd: root, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stdout + result.stderr)
   const receipt = await read('receipt.json')
