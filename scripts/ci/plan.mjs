@@ -16,7 +16,9 @@ const schema = (path) => path.startsWith('src/migrations/') ||
   path.startsWith('src/payload/collections/') || path.startsWith('src/scripts/phase21-') ||
   path.startsWith('src/scripts/run-executor') || path.startsWith('src/scripts/run-local-') ||
   path.startsWith('src/scripts/issue158/') || path.startsWith('scripts/rehearsal/')
-const disposable = (path) => path.startsWith('src/scripts/run-executor') ||
+const disposable = (path) => path.startsWith('src/scripts/travel-memory-rehearsal-two-batch-fixture.') ||
+  path === 'src/scripts/family-private-intake-rehearsal.mjs' ||
+  path.startsWith('src/scripts/run-executor') ||
   path.startsWith('src/scripts/run-local-') || path === 'src/scripts/run-contract.mjs' ||
   path.startsWith('src/scripts/issue158/') || (path.startsWith('scripts/rehearsal/') &&
     // These exact inputs use Issue 180's own binding and separately approved Gate C

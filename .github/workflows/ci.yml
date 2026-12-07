@@ -17,6 +17,7 @@ jobs:
       app: ${{ steps.plan.outputs.app }}
       deps: ${{ steps.plan.outputs.deps }}
       disposable: ${{ steps.plan.outputs.disposable }}
+      twoBatch: ${{ steps.two-batch-scope.outputs.needed }}
       governance: ${{ steps.plan.outputs.governance }}
       pnpmSetup: ${{ steps.pnpm-scope.outputs.needed }}
       schema: ${{ steps.plan.outputs.schema }}
@@ -38,6 +39,17 @@ jobs:
           node --test scripts/ci/plan.test.mjs scripts/ci/validate.test.mjs
           node scripts/ci/validate.mjs
           node scripts/ci/plan.mjs "$BASE_SHA" "$HEAD_SHA"
+      - name: Scope two-batch synthetic fixture
+        id: two-batch-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- src/scripts/travel-memory-rehearsal-two-batch-fixture.mjs src/scripts/travel-memory-rehearsal-two-batch-fixture.sh src/scripts/family-private-intake-rehearsal.mjs; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Scope bounded pnpm setup
         id: pnpm-scope
         env:
@@ -149,6 +161,11 @@ jobs:
           node src/scripts/run-executor-fixture.mjs "$fixture_dir"
           node src/scripts/run-executor.pg.test.mjs
           node src/scripts/run-local-scope-parity.pg.test.mjs
+      - name: Two-batch private Memory rehearsal
+        if: needs.scope.outputs.twoBatch == 'true'
+        env:
+          TA_MEM_CI_SERVICE: '1'
+        run: /bin/sh src/scripts/travel-memory-rehearsal-two-batch-fixture.sh
       - name: Compact fixture summary
         if: always()
         run: echo "Tested head ${{ needs.scope.outputs.head }}; disposable job ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"

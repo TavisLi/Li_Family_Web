@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import {spawn} from 'node:child_process'
 import { fileEvidenceSink } from './run-executor-evidence.mjs'
 import { manifestHash, verifyManifestFiles } from './run-contract.mjs'
 import { familyPhotoIntakeAdapter, runFamilyPhotoIntake } from './travel-memory-family-photo-intake.mjs'
@@ -75,10 +76,39 @@ try {
     adapter, checkpoint, saveReceipt: async receipt => { saved = receipt }, guard })
   assert.equal(saved?.stage, 'VERIFIED')
   assert.equal(stored.size, 4)
+  const twoBatch = manifest.artifacts.dependencies.some(item =>
+    item.path === 'src/scripts/travel-memory-rehearsal-two-batch-fixture.mjs')
+  if (twoBatch) {
+    for (const name of ['src/scripts/travel-memory-rehearsal-two-batch-fixture.mjs',
+      'src/scripts/travel-memory-rehearsal-two-batch-fixture.sh']) {
+      assert(manifest.artifacts.dependencies.some(item => item.path === name), 'BLOCK: fixture dependency not bound')
+    }
+    const child = spawn('/bin/sh', ['src/scripts/travel-memory-rehearsal-two-batch-fixture.sh'],
+      {cwd:root, env:{PATH:path.dirname(process.execPath)+':/usr/bin:/bin',LC_ALL:'C'}, stdio:['ignore','pipe','pipe']})
+    const output=[]
+    child.stdout.on('data', chunk => { if (Buffer.concat(output).length < 65536) output.push(chunk) })
+    const errors=[]
+    child.stderr.on('data',chunk=>{ if(Buffer.concat(errors).length<8192) errors.push(chunk) })
+    const abort=()=>child.kill('SIGTERM')
+    signal.signal.addEventListener('abort',abort,{once:true})
+    const exit=await new Promise((resolve,reject)=>{
+      child.once('error',reject)
+      child.once('close',(code,reason)=>resolve({code,reason}))
+    })
+    signal.signal.removeEventListener('abort',abort)
+    if(exit.code!==0) console.error(Buffer.concat(errors).toString('utf8').slice(0,4096))
+    assert.deepEqual(exit,{code:0,reason:null})
+    const lines=Buffer.concat(output).toString('utf8').split('\n')
+    const summary=lines.map(line=>{try{return JSON.parse(line)}catch{return null}}).find(x=>x?.batches===2)
+    assert.equal(summary?.photoResume,'PASS')
+    assert.equal(summary?.photoReceipts,2)
+    assert.equal(summary?.accepted?.status,'PASS')
+    assert.equal(summary?.accepted?.photoPlacements,2)
+  }
   const receipt = { runId: manifest.runId, manifestSha256: manifestHash(manifest), sessionId, mode: 'disposable',
     status: 'PASS', code: 'FAMILY_FIXTURE_VERIFIED', stage: 'verified', terminalExit: 0,
     commitState: 'NOT_REQUESTED', restoreState: 'NOT_REQUESTED', automaticRetry: false,
-    productionConnections: 0, fixtureObjects: 4, fixtureMedia: 1 }
+    productionConnections: 0, fixtureObjects: 4, fixtureMedia: 1, ...(twoBatch ? {twoBatchFixture: 'PASS'} : {}) }
   await sink.receipt(receipt)
   console.log(JSON.stringify({ status: receipt.status, code: receipt.code }))
 } catch {
