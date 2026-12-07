@@ -7,7 +7,7 @@ test('SIGTERM reaps the fixture worker and removes its scratch directory', {time
   const scratchNames = async () => new Set((await readdir('/tmp')).filter(name => name.startsWith('memory-rehearsal.')))
   const before = await scratchNames()
   const child = spawn('/bin/sh', ['src/scripts/travel-memory-rehearsal-two-batch-fixture.sh'], {
-    env: {...process.env, PATH:process.env.PATH}, stdio:'ignore',
+    env: {...process.env, PATH:process.env.PATH}, stdio:'inherit',
   })
   let scratch, worker
   try {
@@ -17,7 +17,7 @@ test('SIGTERM reaps the fixture worker and removes its scratch directory', {time
       try {
         const ids=execFileSync('pgrep',['-P',String(child.pid)],{encoding:'utf8'}).trim().split('\n')
         for (const id of ids) {
-          const name=execFileSync('ps',['-p',id,'-o','comm='],{encoding:'utf8'})
+          const name=execFileSync('ps',['-p',id,'-o','args='],{encoding:'utf8'})
           if (name.includes('node')) worker=Number(id)
         }
       } catch {}
