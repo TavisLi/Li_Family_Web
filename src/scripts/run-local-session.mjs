@@ -16,6 +16,20 @@ const exists = async (name) => access(file(name)).then(() => true, () => false)
 const save = (name, value) => writeFile(file(name), `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
 let manifest
 let child
+let interrupted
+let cleaningFixture = false
+let killTimer
+function stopChild() {
+  if (!child || child.exitCode !== null || child.signalCode !== null || killTimer) return
+  child.kill('SIGTERM')
+  // The two-batch fixture owns bounded PostgreSQL cleanup and must be allowed to finish it.
+  if (!cleaningFixture) killTimer = setTimeout(() => child.kill('SIGKILL'), 3000)
+}
+for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => {
+  if (interrupted) return
+  interrupted = name
+  stopChild()
+})
 try {
   for (const name of ['checkpoints.jsonl', 'receipt.json', 'bootstrap-receipt.json', 'terminal-exit.json']) {
     assert(!(await exists(name)), 'BLOCK: run already attempted; no automatic retry')
@@ -51,6 +65,9 @@ try {
   const chunks = { stdout: [], stderr: [] }
   const childArgs = familyFixture ? ['--import', 'tsx', 'src/scripts/family-private-intake-rehearsal.mjs', runDirectory]
     : ['src/scripts/run-local-rehearsal.mjs', runDirectory]
+  cleaningFixture = familyFixture && manifest.artifacts.dependencies.some(item =>
+    item.path === 'src/scripts/travel-memory-rehearsal-two-batch-fixture.mjs')
+  assert(!interrupted, 'BLOCK: cancelled before worker launch')
   child = spawn(process.execPath, childArgs,
     { cwd: root, env: familyFixture ? {} : { DATABASE_URI: process.env.DATABASE_URI,
       PAYLOAD_ENABLE_DEV_SCHEMA_PUSH: process.env.PAYLOAD_ENABLE_DEV_SCHEMA_PUSH }, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -58,13 +75,11 @@ try {
     if (Buffer.concat(chunks[name]).length < 64 * 1024) chunks[name].push(chunk)
   })
   let forced = false
-  let killTimer
   const timer = setTimeout(() => {
+    if (child.exitCode !== null || child.signalCode !== null) return
     forced = true
-    child.kill('SIGTERM')
-    killTimer = setTimeout(() => child.kill('SIGKILL'), 3000)
+    if (!interrupted) stopChild()
   }, limits.deadlineMs + 5000)
-  for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => child.kill(name))
   let exitCode, signal
   try {
     ;({ exitCode, signal } = await new Promise((resolve, reject) => {
@@ -88,7 +103,7 @@ try {
     try { lastCheckpoint = JSON.parse(checkpoints.trim().split('\n').at(-1)) }
     catch { lastCheckpoint = { commitState: 'UNKNOWN', restoreState: 'UNKNOWN' } }
   }
-  const decision = terminalDecision({ exitCode, signal, receipt, lastCheckpoint, forcedDeadline: forced })
+  const decision = terminalDecision({ exitCode, signal: signal ?? interrupted ?? (forced && receipt?.status === 'PASS' ? 'SIGTERM' : null), receipt, lastCheckpoint, forcedDeadline: forced })
   const receiptPath = receipt ? (await exists('receipt.json') ? 'receipt.json' : 'bootstrap-receipt.json') :
     'supervisor-receipt.json'
   const terminal = { runId: manifest.runId, manifestSha256: manifestHash(manifest), sessionId: `${manifest.runId}:${child.pid}`, actualExitCode: exitCode,

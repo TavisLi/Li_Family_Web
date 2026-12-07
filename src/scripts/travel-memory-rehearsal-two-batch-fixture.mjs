@@ -1,6 +1,6 @@
 // Run in a clean checkout containing the transactional V2 importer, against an owned empty cluster.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { readFile, realpath, stat, mkdir, writeFile } from 'node:fs/promises'
@@ -15,6 +15,15 @@ import { getPayload } from 'payload'
 import { scanTravelMedia } from './travel-memory-media-intake.ts'
 import { parseMemorySourceV2 } from './travel-memory-source-v2.ts'
 import { applyReviewedNewMemory, previewNewMemory, readNewMemorySnapshot, reconcileNewMemoryRecovery, verifyNewMemory } from './travel-memory-new-review.mjs'
+
+let cliChild
+let cancelled = false
+process.once('SIGTERM', () => {
+  cancelled = true
+  if (!cliChild) process.exit(143)
+  cliChild.once('close', () => process.exit(143))
+  cliChild.kill('SIGTERM')
+})
 
 const socket = await realpath(process.argv[2])
 assert.match(socket, /^\/(?:private\/)?tmp\/memory-rehearsal\.[A-Za-z0-9]+$/)
@@ -152,15 +161,24 @@ try {
     sourceBytes:Buffer.from(sourceBytes.toString().replace('isPrivate: true','isPrivate: false')) }),
     /visibility does not match/)
   const cli = fileURLToPath(new URL('./travel-memory-new-review.mjs', import.meta.url))
-  const runCli = (...args) => JSON.parse(execFileSync(process.execPath, [...process.execArgv, cli, ...args],
-    { cwd: socket, encoding: 'utf8', timeout: 15000 }))
+  const runCli = (...args) => new Promise((resolve, reject) => {
+    cliChild = execFile(process.execPath, [...process.execArgv, cli, ...args],
+      { cwd: socket, encoding: 'utf8', timeout: 15000 }, (error, stdout, stderr) => {
+        cliChild = undefined
+        if (cancelled) return
+        if (error) reject(Object.assign(error, { stdout, stderr }))
+        else {
+          try { resolve(JSON.parse(stdout)) } catch (parseError) { reject(parseError) }
+        }
+      })
+  })
   const sourceFile = path.join(socket, 'source.md')
   const registryFile = path.join(socket, 'registry.json')
   const inventoryFile = path.join(socket, 'inventory.json')
   const previewFile = path.join(socket, 'preview.json')
   await Promise.all([[sourceFile, sourceBytes], [registryFile, input.registryBytes], [inventoryFile, input.inventoryBytes]]
     .map(([file, bytes]) => writeFile(file, bytes, { flag: 'wx', mode: 0o600 })))
-  assert.deepEqual(runCli('preview', slug, 'fixture', sourceFile, registryFile, inventoryFile, previewFile),
+  assert.deepEqual(await runCli('preview', slug, 'fixture', sourceFile, registryFile, inventoryFile, previewFile),
     { status: 'PREVIEW', days: 1, photos: 2 })
   const preview = JSON.parse(await readFile(previewFile))
   assert.equal(preview.status,'PREVIEW')
@@ -228,8 +246,8 @@ try {
   assert.deepEqual(reconcile(tampered, result.memoryId), { status: 'UNKNOWN' })
   const tamperedFile = path.join(socket, 'tampered-readback.json')
   await writeFile(tamperedFile, JSON.stringify(tampered), { flag: 'wx', mode: 0o600 })
-  assert.throws(() => runCli('verify', previewFile, tamperedFile, String(result.memoryId)), error => {
-    assert.equal(error.status, 1)
+  await assert.rejects(runCli('verify', previewFile, tamperedFile, String(result.memoryId)), error => {
+    assert.equal(error.code, 1)
     assert.deepEqual(JSON.parse(error.stdout), { status: 'BLOCK', code: 'DRAFT_READBACK_UNVERIFIED' })
     assert.equal(error.stderr, '')
     return true

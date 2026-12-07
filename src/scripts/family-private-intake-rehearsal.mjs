@@ -7,15 +7,16 @@ import { fileEvidenceSink } from './run-executor-evidence.mjs'
 import { manifestHash, verifyManifestFiles } from './run-contract.mjs'
 import { familyPhotoIntakeAdapter, runFamilyPhotoIntake } from './travel-memory-family-photo-intake.mjs'
 
+const signal = new AbortController()
+for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => signal.abort())
 const [directory] = process.argv.slice(2)
 assert(directory && process.argv.length === 3, 'BLOCK: fixture run directory')
 const root = process.cwd()
 const manifest = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8'))
 const sessionId = `${manifest.runId}:${process.pid}`
-const signal = new AbortController()
-for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => signal.abort())
 let sink
 try {
+  signal.signal.throwIfAborted()
   assert.equal(manifest.environment, 'disposable')
   assert.equal(manifest.target, 'local-family-fixture')
   assert.equal(manifest.approval.action, 'local')
@@ -83,6 +84,7 @@ try {
       'src/scripts/travel-memory-rehearsal-two-batch-fixture.sh']) {
       assert(manifest.artifacts.dependencies.some(item => item.path === name), 'BLOCK: fixture dependency not bound')
     }
+    guard()
     const child = spawn('/bin/sh', ['src/scripts/travel-memory-rehearsal-two-batch-fixture.sh'],
       {cwd:root, env:{PATH:path.dirname(process.execPath)+':/usr/bin:/bin',LC_ALL:'C'}, stdio:['ignore','pipe','pipe']})
     const output=[]
@@ -91,11 +93,12 @@ try {
     child.stderr.on('data',chunk=>{ if(Buffer.concat(errors).length<8192) errors.push(chunk) })
     const abort=()=>child.kill('SIGTERM')
     signal.signal.addEventListener('abort',abort,{once:true})
+    if (signal.signal.aborted) abort()
     const exit=await new Promise((resolve,reject)=>{
       child.once('error',reject)
       child.once('close',(code,reason)=>resolve({code,reason}))
-    })
-    signal.signal.removeEventListener('abort',abort)
+    }).finally(() => signal.signal.removeEventListener('abort',abort))
+    guard()
     if(exit.code!==0) console.error(Buffer.concat(errors).toString('utf8').slice(0,4096))
     assert.deepEqual(exit,{code:0,reason:null})
     const lines=Buffer.concat(output).toString('utf8').split('\n')
@@ -105,6 +108,7 @@ try {
     assert.equal(summary?.accepted?.status,'PASS')
     assert.equal(summary?.accepted?.photoPlacements,2)
   }
+  guard()
   const receipt = { runId: manifest.runId, manifestSha256: manifestHash(manifest), sessionId, mode: 'disposable',
     status: 'PASS', code: 'FAMILY_FIXTURE_VERIFIED', stage: 'verified', terminalExit: 0,
     commitState: 'NOT_REQUESTED', restoreState: 'NOT_REQUESTED', automaticRetry: false,

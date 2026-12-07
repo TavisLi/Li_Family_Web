@@ -168,6 +168,7 @@ jobs:
         run: |
           /bin/sh src/scripts/travel-memory-rehearsal-two-batch-fixture.sh
           node --test src/scripts/travel-memory-rehearsal-two-batch-signal.test.mjs
+          node --import tsx --test --test-name-pattern='cancellation at the last checkpoint' src/scripts/travel-memory-family-photo-intake.test.mjs
       - name: Compact fixture summary
         if: always()
         run: echo "Tested head ${{ needs.scope.outputs.head }}; disposable job ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
