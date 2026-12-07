@@ -165,7 +165,9 @@ jobs:
         if: needs.scope.outputs.twoBatch == 'true'
         env:
           TA_MEM_CI_SERVICE: '1'
-        run: /bin/sh src/scripts/travel-memory-rehearsal-two-batch-fixture.sh
+        run: |
+          /bin/sh src/scripts/travel-memory-rehearsal-two-batch-fixture.sh
+          node --test src/scripts/travel-memory-rehearsal-two-batch-signal.test.mjs
       - name: Compact fixture summary
         if: always()
         run: echo "Tested head ${{ needs.scope.outputs.head }}; disposable job ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
