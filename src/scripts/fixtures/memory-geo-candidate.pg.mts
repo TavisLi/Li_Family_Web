@@ -8,7 +8,7 @@ import path from 'node:path'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { createLocalReq, getPayload } from 'payload'
 import { memoryGeoCandidateEndpoint } from '../../payload/collections/travel-memory-geo-candidate'
-import { prepareTravelGeoWrite } from '../travel-geo-write'
+import { prepareTravelGeoWrite, writeTravelGeo } from '../travel-geo-write'
 import { travelAtlasOwnerIdentity } from '../../lib/travel-atlas'
 
 const directory=await realpath(process.cwd())
@@ -36,7 +36,42 @@ async function request(dayId:number,body:object,origin='http://localhost:3000',a
   const res=await memoryGeoCandidateEndpoint.handler(req)
   return {status:res.status,body:await res.json()}
 }
+async function assertNonIsolatedTargetDenied() {
+  const db=payload.db
+  let calls=0
+  const blocked=()=>{ calls++; throw new Error('Unexpected database operation') }
+  const findByID=payload.findByID
+  const update=payload.update
+  const owner:['memory',number,string,string]=['memory',1,'day-01','first']
+  for (const host of ['127.0.0.1','non-isolated.invalid']) {
+    // A real pg Pool with an inert endpoint. The guard must reject before even
+    // issuing the peer query. No connection or schema startup is attempted.
+    const pool=new db.pg!.Pool({connectionString:'postgresql://fixture@'+host+'/postgres'})
+    pool.connect=blocked
+    pool.query=blocked
+    payload.db={...db,pool,drizzle:{$client:pool,execute:blocked} as unknown as typeof db.drizzle,
+      beginTransaction:blocked}
+    payload.findByID=blocked
+    payload.update=blocked
+    try {
+      for (const action of ['current','prepare','inspect','accept','reject','adopt']) {
+        assert.deepEqual(await request(1,{action}),{status:409,body:{error:'Verified isolated PostgreSQL target required'}})
+      }
+      const req=await createLocalReq({user:{id:1,collection:'users',role:'admin'} as never},payload)
+      await assert.rejects(writeTravelGeo(req,'memory',1,owner,{},'0'.repeat(64),{initializeMemory:true}),
+        /verified isolated PostgreSQL/)
+      assert.equal(calls,0)
+    } finally {
+      payload.db=db
+      payload.findByID=findByID
+      payload.update=update
+      await pool.end()
+    }
+  }
+}
+
 async function exercise() {
+  await assertNonIsolatedTargetDenied()
   assert.equal((await payload.create({collection:'users',data:{email:'fixture@invalid.test',password:'synthetic-password',
     role:'admin',familyRole:'family',displayName:'Fixture',slug:'fixture'}})).id,1)
   const slug='synthetic-geo-fixture'
@@ -158,7 +193,7 @@ async function exercise() {
   assert.deepEqual(await snapshot(),afterUnknown)
   console.log(JSON.stringify({status:'PASS',database:'private PG17 Unix socket',independentRollback:'CONFIRMED',
     cases:['accept/reject no mutation','owner and revision','tamper','parallel claim','restart replay','lost acknowledgement',
-      'existing Geo or Base','atomic rollback and alternate candidate blocked','Admin, origin and Production denial'],productionConnections:0}))
+      'existing Geo or Base','atomic rollback and alternate candidate blocked','Admin, origin and Production denial','non-isolated local and remote adapter denied before I/O'],productionConnections:0}))
 }
 try {
   if(replay) {

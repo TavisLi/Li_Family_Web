@@ -10,6 +10,7 @@ import { parseMemorySourceV2, resolveMemoryMomentKey } from '../../scripts/trave
 import { prepareTravelGeoWrite, writeTravelGeo } from '../../scripts/travel-geo-write'
 import { canManageContent } from '../access/is-admin'
 import { geoRecord } from './travel-geo'
+import { requireIsolatedMemoryGeoDatabase } from './travel-memory-geo-isolation'
 import { geoApprovalValue, geoContent, geoReviewRevision, geoRows, readGeoReviewTarget } from './travel-geo-review'
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -125,6 +126,7 @@ async function prepareCandidate(req: PayloadRequest, dayId: number, input: Extra
 
 async function checkCommitted(req: PayloadRequest, candidate: Candidate) {
   if (await req.transactionID) throw new Error('Independent read-back required')
+  await requireIsolatedMemoryGeoDatabase(req)
   const current = await readGeoReviewTarget(req, 'memory', candidate.dayId)
   const parent = requirePrivateDraft(current, candidate.dayId)
   const identity = travelAtlasOwnerIdentity(candidate.owner)
@@ -142,6 +144,12 @@ export const memoryGeoCandidateEndpoint: Endpoint = {
     if (denied) return denied
     const dayId = Number(req.routeParams?.id)
     if (!Number.isSafeInteger(dayId) || dayId <= 0) return response({ error: 'Invalid Day' }, 400)
+    try {
+      if (await req.transactionID) throw new Error('Unexpected candidate transaction')
+      await requireIsolatedMemoryGeoDatabase(req)
+    } catch {
+      return response({ error: 'Verified isolated PostgreSQL target required' }, 409)
+    }
     try {
       const input = bodySchema.parse(await req.json!())
       if (input.action === 'current') {

@@ -5,6 +5,7 @@ import { travelAtlasOwnerIdentity, type TravelAtlasOwnerTuple } from '../lib/tra
 import { canManageContent } from '../payload/access/is-admin'
 import { geoRecord } from '../payload/collections/travel-geo'
 import { lockTravelGeoRequest } from '../payload/collections/travel-geo-lock'
+import { requireIsolatedMemoryGeoDatabase } from '../payload/collections/travel-memory-geo-isolation'
 import { geoApprovalValue, geoContent, geoRows, geoRowPatch, geoReviewRevision, readGeoReviewTarget } from '../payload/collections/travel-geo-review'
 
 type Row = Record<string, unknown>
@@ -46,9 +47,11 @@ export async function writeTravelGeo(req: PayloadRequest, kind: Kind, id: number
     throw new Error('First Memory Geo is local-only')
   }
   if (options && await req.transactionID) throw new Error('First Memory Geo requires its own transaction')
+  if (options) await requireIsolatedMemoryGeoDatabase(req)
   const started = await initTransaction(req)
   try {
     if (options && !started) throw new Error('First Memory Geo requires its own transaction')
+    if (options) await requireIsolatedMemoryGeoDatabase(req)
     await lockTravelGeoRequest(req)
     const { doc, parent } = await readGeoReviewTarget(req, kind, id)
     if (geoReviewRevision(doc, parent) !== expectedRevision) throw new Error('Geo import conflict: Current changed')
