@@ -224,7 +224,7 @@ try {
   assert.equal(anonMedia,null)
   const readbackFile = path.join(socket, 'independent-readback.json')
   await writeFile(readbackFile, JSON.stringify(readback), { flag: 'wx', mode: 0o600 })
-  assert.deepEqual(runCli('verify', previewFile, readbackFile, String(result.memoryId)), {
+  assert.deepEqual(await runCli('verify', previewFile, readbackFile, String(result.memoryId)), {
     ...accepted, previewSha256: hash(await readFile(previewFile)), readbackSha256: hash(await readFile(readbackFile)),
   })
   assert.deepEqual({ days: accepted.days, moments: accepted.moments, placements: accepted.placements,
