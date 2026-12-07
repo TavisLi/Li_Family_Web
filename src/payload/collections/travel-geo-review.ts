@@ -51,7 +51,7 @@ export async function readGeoReviewTarget(req: PayloadRequest, kind: Kind, id: n
   return { doc: row, parent: parent as unknown as Row | undefined }
 }
 
-export function geoRows(doc: Row, kind: Kind): { owner: TravelAtlasOwnerTuple; geo: Row; row: Row; section?: Row }[] {
+export function geoRows(doc: Row, kind: Kind, includeEmptyMemory = false): { owner: TravelAtlasOwnerTuple; geo: Row; row: Row; section?: Row }[] {
   const rows = kind === 'plan' ? doc.planningSections : doc.moments
   if (!Array.isArray(rows)) return []
   const result: { owner: TravelAtlasOwnerTuple; geo: Row; row: Row; section?: Row }[] = []
@@ -73,15 +73,15 @@ export function geoRows(doc: Row, kind: Kind): { owner: TravelAtlasOwnerTuple; g
       if (seen.has(identity)) throw new Error('Geo identities must be unique')
       seen.add(identity)
       const geo = geoRecord(stop.geo)
-      if (geo) result.push({ owner, geo, row: stop, ...(kind === 'plan' ? { section: row } : {}) })
+      if (geo || (kind === 'memory' && includeEmptyMemory)) result.push({ owner, geo: geo ?? {}, row: stop, ...(kind === 'plan' ? { section: row } : {}) })
     }
   }
   return result
 }
 
-export function geoRowPatch(doc: Row, kind: Kind, owner: TravelAtlasOwnerTuple, geo: Row): Row {
+export function geoRowPatch(doc: Row, kind: Kind, owner: TravelAtlasOwnerTuple, geo: Row, includeEmptyMemory = false): Row {
   const target = travelAtlasOwnerIdentity(owner)
-  const entries = geoRows(doc, kind)
+  const entries = geoRows(doc, kind, includeEmptyMemory)
   const entry = entries.find(item => travelAtlasOwnerIdentity(item.owner) === target)
   if (!entry) throw new Error('Exact geo owner not found')
   // Sparse array patches are completed by the identity hook using the locked,

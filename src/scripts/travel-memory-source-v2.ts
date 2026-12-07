@@ -173,12 +173,14 @@ type ParentContent = Pick<TravelMemory, 'title' | 'slug' | 'startDate' | 'endDat
 type DayContent = Omit<TravelMemoryDay, 'id' | 'memory' | 'dayIdentity' | 'createdAt' | 'updatedAt' | 'sourceMetadata'>
 type AssetContent = Pick<Media, 'sourcePath' | 'type' | 'altText'> & Partial<Pick<Media, 'youtubeUrl' | 'tags' | 'relatedMembers' | 'focalX' | 'focalY'>>
 
+export function resolveMemoryMomentKey(slug: string, day: number, scene: string, existing?: string): string {
+  return existing ?? 'scene:' + createHash('sha256').update([slug, day, scene].join(':')).digest('hex').slice(0, 24)
+}
+
 export function projectMemoryV2(source: MemorySourceV2, resolve: MemoryV2Resolver): {
   memory: ParentContent; days: DayContent[]; assets: AssetContent[]
 } {
   const dayKey = (day: number) => `day-${String(day).padStart(2, '0')}`
-  const momentKey = (day: number, scene: string, existing?: string) => existing ??
-    `scene:${createHash('sha256').update(`${source.slug}:${day}:${scene}`).digest('hex').slice(0, 24)}`
   const { sourceVersion: _version, locale: _locale, days, assets, flights, lodgings, participants, originPlan, coverImage, galleryImages, storySections, reminders, ...parent } = source
   const memory: ParentContent = {
     ...parent, startDate: iso(parent.startDate), endDate: iso(parent.endDate),
@@ -207,7 +209,7 @@ export function projectMemoryV2(source: MemorySourceV2, resolve: MemoryV2Resolve
       ...(item.date ? { date: iso(item.date) } : {}),
       ...(dailyHeroImage ? { dailyHeroImage: resolve.media(dailyHeroImage, `hero|${dayKey(item.day)}`) } : {}),
       ...(moments ? { moments: moments.map(({ scene, momentKey: existingKey, placements, ...moment }) => {
-        const key = momentKey(item.day, scene, existingKey)
+        const key = resolveMemoryMomentKey(source.slug, item.day, scene, existingKey)
         return { ...moment, momentKey: key,
           ...(placements ? { placements: placements.map(({ media, legacyUnresolvedMedia: _legacyUnresolvedMedia, ...placement }) => {
             const placementKey = placement.placementKey ?? placementIdentity({ ...placement, media })

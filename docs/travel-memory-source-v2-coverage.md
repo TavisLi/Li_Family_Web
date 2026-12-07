@@ -2,7 +2,7 @@
 
 由 src/scripts/travel-memory-v2-coverage.ts 依 Collection 產生。包含 container、array row ID、upload 與 version envelope；version document 的巢狀內容引用本表，不重複計數。
 
-總數 193；source-authorable 95；derived/importer-managed 4；cms/system-managed 94。未分類 0。
+總數 194；source-authorable 95；derived/importer-managed 4；cms/system-managed 95。未分類 0。
 
 ## 所有作者欄位共用規則
 
@@ -93,6 +93,7 @@
 | TravelMemories.sourceMetadata.parserVersion | cms/system-managed | 可選 | 禁止手填；CMS／匯入基準管理 | 技術識別／匯入基準；不直接顯示 |
 | TravelMemories.sourceMetadata.lastImportedAt | cms/system-managed | 可選 | 禁止手填；CMS／匯入基準管理 | 技術識別／匯入基準；不直接顯示 |
 | TravelMemories.sourceMetadata.baseProjection | cms/system-managed | 可選 | 禁止手填；CMS／匯入基準管理 | 技術識別／匯入基準；不直接顯示 |
+| TravelMemoryDays.localGeoCandidateReview | cms/system-managed | 不適用 | Source v2 禁止手填 | 本機 Admin Geo 候選審核介面；此 UI 欄位不儲存資料 |
 | TravelMemoryDays.geoAccessRevision | cms/system-managed | 可選 | PR-03 受控 geo／Admin 審核；Source v2 不支援直接寫入 | 受保護的位置／批准副本；限 Admin 原始讀取 |
 | TravelMemoryDays.memory | derived/importer-managed | 必填（父項存在時） | 根文件 slug 精確解析 parent | 根文件 slug 精確解析 parent |
 | TravelMemoryDays.dayIdentity | cms/system-managed | 必填（父項存在時） | 禁止手填；CMS／匯入基準管理 | 技術識別／匯入基準；不直接顯示 |
