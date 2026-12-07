@@ -48,6 +48,11 @@ export function memoryV2Coverage(): Row[] {
         continue
       }
       const path = `${prefix}.${field.name}`
+      if (path === 'TravelMemoryDays.localGeoCandidateReview' && field.type === 'ui') {
+        rows.push({ path, classification: 'cms/system-managed', required: '不適用',
+          source: 'Source v2 禁止手填', meaning: '本機 Admin Geo 候選審核介面；此 UI 欄位不儲存資料' })
+        continue
+      }
       const geo = field.name === 'geoAccessRevision' || /\.geo(?:\.|$)/.test(path)
       const privateAsset = path === 'Media.familyAssetKey'
       const system = geo || privateAsset || field.name === 'sourceMetadata' || path.includes('.sourceMetadata.') ||
