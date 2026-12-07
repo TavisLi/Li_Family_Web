@@ -1,3 +1,4 @@
+import { memoryGeoCandidateEndpoint } from './travel-memory-geo-candidate'
 import { travelGeoReviewEndpoints } from './travel-geo-review'
 import { lockTravelGeoWrites } from './travel-geo-lock'
 import { travelGeoGuard, travelGeoAccessRevisionField, travelGeoField } from './travel-geo'
@@ -25,7 +26,7 @@ const setDayIdentity: CollectionBeforeValidateHook = ({ data, originalDoc }) => 
 
 export const TravelMemoryDays: CollectionConfig = {
   slug: 'travel-memory-days',
-  endpoints: travelGeoReviewEndpoints('memory'),
+  endpoints: [...travelGeoReviewEndpoints('memory'), memoryGeoCandidateEndpoint],
   admin: {
     useAsTitle: 'title',
     defaultColumns: ['title', 'memory', 'dayKey', 'date', '_status'],
@@ -57,6 +58,8 @@ export const TravelMemoryDays: CollectionConfig = {
   },
   versions: travelCollectionVersions,
   fields: [
+    { name: 'localGeoCandidateReview', type: 'ui',
+      admin: { components: { Field: 'components/MemoryGeoCandidateReview#MemoryGeoCandidateReview' } } },
     travelGeoAccessRevisionField(),
     {
       name: 'memory',
