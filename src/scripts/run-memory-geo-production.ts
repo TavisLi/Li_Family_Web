@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createHash } from 'node:crypto'
-import { lstat, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { BasePayload, createLocalReq } from 'payload'
 import { assertSelectClientConfig, selectConnectionConfig, selectTlsPeerEvidence } from './family-photo-select-tls.mjs'
 import { evaluateAuthorization, manifestHash, verifyManifestFiles } from './run-contract.mjs'
-import { runApprovedMemoryGeo } from './travel-geo-write'
+import type { runApprovedMemoryGeo } from './travel-geo-write'
+import { terminalDecision, terminalLedgerState } from './run-executor-terminal.mjs'
 
 const target = 'iujasyrvypdcmkmorcud/postgres/public'
 const supervisor = 'src/scripts/run-memory-geo-production.ts'
@@ -16,7 +19,23 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 type Mode = 'write' | 'readback'
 type WorkerInput = Parameters<typeof runApprovedMemoryGeo>[0]
 type Packet = Pick<WorkerInput, 'root' | 'directory' | 'expectedManifest' | 'expectedApproval'>
-type Limits = { deadlineMs: number; adminId: number; writerRole: string; readerRole: string; caPath: string }
+type Limits = { deadlineMs: number; adminId: number; writerRole: string; readerRole: string; caPath: string; runtimeTreeSha256: string; writerGrants: string[] }
+
+export async function memoryGeoRuntimeFingerprint(root: string) {
+  const files: [string, string][] = []
+  async function visit(relative: string) {
+    const absolute = path.join(root, relative)
+    const stat = await lstat(absolute)
+    if (stat.isDirectory()) {
+      for (const name of (await readdir(absolute)).sort()) await visit(path.join(relative, name))
+    } else {
+      assert(stat.isFile(), 'Unexpected runtime symlink or special file')
+      files.push([relative, sha256(await readFile(absolute))])
+    }
+  }
+  for (const name of ['tsconfig.json', 'src']) await visit(name)
+  return sha256(Buffer.from(JSON.stringify(files)))
+}
 
 export async function admitMemoryGeo(packet: Packet) {
   const { root, directory, expectedManifest, expectedApproval } = packet
@@ -52,7 +71,11 @@ export async function admitMemoryGeo(packet: Packet) {
   assert(dependencies.has(limits.caPath), 'Unsealed CA')
   const ca = await readFile(path.join(root, limits.caPath))
   assert.equal(sha256(ca), dependencies.get(limits.caPath))
-  return { limits, ca, expiresAt: Date.parse(approval.validUntil) }
+  assert.equal(await memoryGeoRuntimeFingerprint(root), limits.runtimeTreeSha256, 'Runtime files drifted')
+  assert(Array.isArray(limits.writerGrants) && limits.writerGrants.length > 0 &&
+    limits.writerGrants.every(grant => /^public\.[a-z0-9_]+(?:\.[a-z0-9_]+)?:[A-Z]+$/.test(grant)) &&
+    new Set(limits.writerGrants).size === limits.writerGrants.length, 'Invalid approved writer grants')
+  return { manifest, limits, ca, expiresAt: Date.parse(approval.validUntil) }
 }
 
 export function memoryGeoConnection(uri: string, ca: Buffer, role: string, mode: Mode, remaining: number) {
@@ -72,7 +95,43 @@ export function memoryGeoConnection(uri: string, ca: Buffer, role: string, mode:
   }
 }
 
-export async function superviseMemoryGeoProduction(packet: Packet, onDeadline?: () => void) {
+// Evaluate effective privileges, including direct, inherited and PUBLIC grants.
+export const effectiveGeoGrantsSql = `
+  WITH relations AS (
+    SELECT c.oid, n.nspname || '.' || c.relname AS name, c.relkind, c.relowner
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp_%'
+  )
+  SELECT name || ':' || privilege AS grant FROM relations
+    CROSS JOIN unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) privilege
+    WHERE relkind IN ('r','p','v','m','f') AND has_table_privilege(oid, privilege)
+  UNION
+  SELECT name || '.' || a.attname || ':' || privilege FROM relations r
+    JOIN pg_attribute a ON a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped
+    CROSS JOIN unnest(ARRAY['INSERT','UPDATE','REFERENCES']) privilege
+    WHERE relkind IN ('r','p','v','m','f') AND has_column_privilege(r.oid, a.attnum, privilege)
+      AND NOT has_table_privilege(r.oid, privilege)
+  UNION
+  SELECT name || ':' || privilege FROM relations
+    CROSS JOIN unnest(ARRAY['USAGE','UPDATE']) privilege
+    WHERE relkind = 'S' AND has_sequence_privilege(oid, privilege)
+  UNION SELECT 'ROLE_MEMBERSHIP' FROM pg_auth_members WHERE member = current_user::regrole
+  UNION SELECT 'RELATION_OWNERSHIP' FROM relations WHERE relowner = current_user::regrole
+  UNION SELECT 'SCHEMA_CREATE' FROM pg_namespace
+    WHERE nspname NOT LIKE 'pg_temp_%' AND has_schema_privilege(oid, 'CREATE')
+  UNION SELECT 'DATABASE_CREATE' WHERE has_database_privilege(current_database(), 'CREATE')
+  UNION SELECT 'SECURITY_DEFINER_EXECUTE' FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog','information_schema')
+      AND has_function_privilege(p.oid, 'EXECUTE')
+`
+
+export function assertGeoGrants(rows: { grant: string }[], mode: Mode, writerGrants: string[]) {
+  assert.deepEqual(rows.map(row => row.grant).sort(), mode === 'write' ? [...writerGrants].sort() : [],
+    'Effective database grants differ from the approved profile')
+}
+
+async function runMemoryGeoChild(packet: Packet, deadlineEpoch: number) {
   // The operator supplies both digests from the independently verified Human decision.
   const { limits, ca, expiresAt } = await admitMemoryGeo(packet)
   const claimed = await lstat(path.join(packet.directory, 'checkpoints.jsonl')).then(() => true, error => {
@@ -81,60 +140,70 @@ export async function superviseMemoryGeoProduction(packet: Packet, onDeadline?: 
   })
   assert(!claimed, 'Prior attempt exists. Reconcile before any further action.')
   assert.notEqual(process.env.PAYLOAD_DROP_DATABASE, 'true')
+  const budget = Math.min(limits.deadlineMs, deadlineEpoch - Date.now(), expiresAt - Date.now())
+  assert(budget > 0, 'Run deadline elapsed')
   const started = performance.now()
-  assert(expiresAt - Date.now() >= limits.deadlineMs, 'Approval cannot cover the run deadline')
-  const signal = AbortSignal.timeout(limits.deadlineMs)
-  if (onDeadline) signal.addEventListener('abort', onDeadline, { once: true })
+  const signal = AbortSignal.timeout(budget)
   const uris = { write: process.env.MEMORY_GEO_WRITER_URI ?? '', readback: process.env.MEMORY_GEO_READER_URI ?? '' }
   memoryGeoConnection(uris.write, ca, limits.writerRole, 'write', limits.deadlineMs)
   memoryGeoConnection(uris.readback, ca, limits.readerRole, 'readback', limits.deadlineMs)
   const opened: BasePayload[] = []
+  async function openRequest(mode: Mode) {
+    signal.throwIfAborted()
+    const remaining = Math.floor(Math.min(budget - (performance.now() - started), expiresAt - Date.now()))
+    const role = mode === 'write' ? limits.writerRole : limits.readerRole
+    const pool = memoryGeoConnection(uris[mode], ca, role, mode, remaining)
+    const config = await (await import('../payload/payload.config')).default
+    signal.throwIfAborted()
+    const adapter = postgresAdapter({ pool, schemaName: 'public', push: false, disableCreateDatabase: true, extensions: [] })
+    const payload = await new BasePayload().init({
+      disableDBConnect: true, disableOnInit: true,
+      config: { ...config, telemetry: false,
+        typescript: { ...config.typescript, autoGenerate: false },
+        db: { ...adapter, name: 'postgres', allowIDOnCreate: false } },
+    })
+    opened.push(payload)
+    assert(payload.db.pg && payload.db.connect)
+    // Supplying the pool skips Payload's automatic reconnect. Hot reload skips drop.
+    payload.db.pool = new payload.db.pg.Pool(pool)
+    await payload.db.connect({ hotReload: true })
+    const client = await payload.db.pool.connect()
+    try {
+      assertSelectClientConfig(client, pool)
+      selectTlsPeerEvidence(client, pool.host)
+      const { rows } = await client.query(`
+        SELECT current_database() AS db, current_schema() AS schema, session_user AS login,
+          current_user AS role, current_setting('transaction_read_only') AS readonly,
+          (SELECT setting::int FROM pg_settings WHERE name = 'transaction_timeout') AS timeout
+        FROM pg_roles WHERE rolname = current_user
+          AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+      `)
+      assert.deepEqual(rows, [{ db: 'postgres', schema: 'public', login: role, role,
+        readonly: mode === 'readback' ? 'on' : 'off', timeout: remaining }])
+      assertGeoGrants((await client.query(effectiveGeoGrantsSql)).rows, mode, limits.writerGrants)
+    } finally {
+      client.release()
+    }
+    const user = await payload.findByID({ collection: 'users', id: limits.adminId, depth: 0 })
+    assert.equal(user.role, 'admin')
+    signal.throwIfAborted()
+    assert(Date.now() < expiresAt)
+    return createLocalReq({ user: { ...user, collection: 'users' } }, payload)
+  }
   try {
+    const { runApprovedMemoryGeo } = await import('./travel-geo-write')
+    let reader: Awaited<ReturnType<typeof openRequest>>
     return await runApprovedMemoryGeo({
-      ...packet, signal, deadline: started + limits.deadlineMs,
+      ...packet, signal, deadline: started + budget,
       async openVerifiedRequest(binding) {
         assert.equal(binding.target, target)
         assert.equal(binding.manifestSha256, packet.expectedManifest)
-        signal.throwIfAborted()
-        const { mode } = binding
-        const remaining = Math.floor(Math.min(limits.deadlineMs - (performance.now() - started), expiresAt - Date.now()))
-        const role = mode === 'write' ? limits.writerRole : limits.readerRole
-        const pool = memoryGeoConnection(uris[mode], ca, role, mode, remaining)
-        const config = await (await import('../payload/payload.config')).default
-        signal.throwIfAborted()
-        const adapter = postgresAdapter({ pool, schemaName: 'public', push: false, disableCreateDatabase: true, extensions: [] })
-        const payload = await new BasePayload().init({
-          disableDBConnect: true, disableOnInit: true,
-          config: { ...config, telemetry: false,
-            typescript: { ...config.typescript, autoGenerate: false },
-            db: { ...adapter, name: 'postgres', allowIDOnCreate: false } },
-        })
-        opened.push(payload)
-        assert(payload.db.pg && payload.db.connect)
-        // Supplying the pool skips Payload's automatic reconnect. Hot reload skips drop.
-        payload.db.pool = new payload.db.pg.Pool(pool)
-        await payload.db.connect({ hotReload: true })
-        const client = await payload.db.pool.connect()
-        try {
-          assertSelectClientConfig(client, pool)
-          selectTlsPeerEvidence(client, pool.host)
-          const { rows } = await client.query(`
-            SELECT current_database() AS db, current_schema() AS schema, session_user AS login,
-              current_user AS role, current_setting('transaction_read_only') AS readonly,
-              (SELECT setting::int FROM pg_settings WHERE name = 'transaction_timeout') AS timeout
-            FROM pg_roles WHERE rolname = current_user
-              AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
-          `)
-          assert.deepEqual(rows, [{ db: 'postgres', schema: 'public', login: role, role,
-            readonly: mode === 'readback' ? 'on' : 'off', timeout: remaining }])
-        } finally {
-          client.release()
+        if (binding.mode === 'readback') {
+          assert(reader)
+          return reader
         }
-        const user = await payload.findByID({ collection: 'users', id: limits.adminId, depth: 0 })
-        assert.equal(user.role, 'admin')
-        signal.throwIfAborted()
-        assert(Date.now() < expiresAt)
-        return createLocalReq({ user: { ...user, collection: 'users' } }, payload)
+        reader = await openRequest('readback')
+        return openRequest('write')
       },
     })
   } finally {
@@ -146,16 +215,88 @@ export async function superviseMemoryGeoProduction(packet: Packet, onDeadline?: 
         if (pool && !pool.ending) await pool.end()
       }
     }))
-    if (onDeadline) signal.removeEventListener('abort', onDeadline)
+  }
+}
+
+export async function finishMemoryGeo(packet: Packet, manifest: Awaited<ReturnType<typeof admitMemoryGeo>>['manifest'],
+  ended: { exitCode: number | null; signal: string | null }, forcedDeadline: boolean) {
+  const readJson = async (file: string) => JSON.parse(await readFile(path.join(packet.directory, file), 'utf8'))
+  const receipt = await readJson('receipt.json').catch(() => null)
+  const verified = receipt?.manifestSha256 === packet.expectedManifest && receipt?.runId === manifest.runId &&
+    ['PASS', 'BLOCK', 'UNKNOWN'].includes(receipt.status)
+  const decision = terminalDecision({ ...ended, forcedDeadline, receipt: verified ? receipt : null,
+    lastCheckpoint: { commitState: 'UNKNOWN' } })
+  if (decision.requiresFallback) {
+    const ledger = await readJson('ledger.json').catch(() => null)
+    let recovered = ledger
+    let state
+    try {
+      state = terminalLedgerState(manifest, ledger, decision)
+    } catch {
+      const original = await readFile(path.join(packet.directory, 'ledger.json')).catch(() => null)
+      if (original) await writeFile(path.join(packet.directory, 'interrupted-ledger.json'), original, { flag: 'wx', mode: 0o600 })
+      recovered = { version: 1, runId: manifest.runId, manifestSha256: packet.expectedManifest, events: [] }
+      state = terminalLedgerState(manifest, recovered, decision)
+    }
+    for (const [file, value] of [['supervisor-receipt.json', { ...decision, manifestSha256: packet.expectedManifest }],
+      ['ledger.json', recovered], ['current-state.json', state]] as const) {
+      await writeFile(path.join(packet.directory, file), JSON.stringify(value) + '\n',
+        { mode: 0o600, flag: file === 'supervisor-receipt.json' ? 'wx' : 'w' })
+    }
+  }
+  return decision
+}
+
+export async function superviseMemoryGeoProduction(packet: Packet) {
+  const { manifest, limits, expiresAt } = await admitMemoryGeo(packet)
+  assert(expiresAt - Date.now() >= limits.deadlineMs, 'Approval cannot cover the run deadline')
+  const attempt = path.join(packet.directory, 'supervisor-attempt')
+  const claimed = await lstat(path.join(packet.directory, 'checkpoints.jsonl')).then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error
+    return false
+  })
+  assert(!claimed, 'Prior attempt exists. Reconcile before any further action.')
+  const ledger = JSON.parse(await readFile(path.join(packet.directory, 'ledger.json'), 'utf8'))
+  assert.deepEqual(ledger, { version: 1, runId: manifest.runId, manifestSha256: packet.expectedManifest, events: [] })
+  await mkdir(attempt, { mode: 0o700 })
+  const deadline = Math.min(expiresAt, Date.now() + limits.deadlineMs)
+  const workerUrl = pathToFileURL(path.join(packet.root, supervisor)).href
+  const child = spawn(process.execPath, ['--import', 'tsx', path.join(packet.root, supervisor),
+    packet.directory, packet.expectedManifest, packet.expectedApproval, String(deadline)], {
+    cwd: packet.root, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    env: { NODE_ENV: 'production', MEMORY_GEO_WORKER: workerUrl, MEMORY_GEO_WRITER_URI: process.env.MEMORY_GEO_WRITER_URI,
+      MEMORY_GEO_READER_URI: process.env.MEMORY_GEO_READER_URI, PAYLOAD_SECRET: process.env.PAYLOAD_SECRET },
+  })
+  let forced = false
+  const stop = () => { child.kill('SIGKILL') }
+  const timer = setTimeout(() => { forced = true; stop() }, Math.max(0, deadline - Date.now()))
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+  try {
+    const [exitCode, signal] = await once(child, 'close').catch(() => [null, null])
+    return await finishMemoryGeo(packet, manifest, { exitCode, signal }, forced)
+  } finally {
+    clearTimeout(timer)
+    process.off('SIGTERM', stop)
+    process.off('SIGINT', stop)
   }
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  const [directory, expectedManifest, expectedApproval] = process.argv.slice(2)
-  superviseMemoryGeoProduction({ root: process.cwd(), directory, expectedManifest, expectedApproval }, () => {
-    process.stderr.write('Memory Geo deadline reached. Inspect the #105 ledger before any further action.\n')
-    process.exit(124)
-  })
-    .then(receipt => { console.log(JSON.stringify(receipt)); process.exitCode = receipt.terminalExit })
-    .catch(() => { console.error('Memory Geo terminated without a terminal receipt. Inspect the #105 ledger before any further action.'); process.exitCode = 1 })
+  const [directory, expectedManifest, expectedApproval, workerDeadline] = process.argv.slice(2)
+  const packet = { root: process.cwd(), directory, expectedManifest, expectedApproval }
+  try {
+    if (process.env.MEMORY_GEO_WORKER === import.meta.url) {
+      assert(process.connected && Number.isSafeInteger(Number(workerDeadline)))
+      assert((await lstat(path.join(directory, 'supervisor-attempt'))).isDirectory())
+      process.exitCode = (await runMemoryGeoChild(packet, Number(workerDeadline))).terminalExit
+    } else {
+      const result = await superviseMemoryGeoProduction(packet)
+      console.log(JSON.stringify(result))
+      process.exitCode = result.status === 'PASS' ? 0 : 1
+    }
+  } catch {
+    console.error('Memory Geo stopped. Inspect the #105 ledger before any further action.')
+    process.exitCode = 1
+  }
 }

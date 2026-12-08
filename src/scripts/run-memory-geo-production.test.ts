@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { manifestHash } from './run-contract.mjs'
-import { admitMemoryGeo, memoryGeoConnection, superviseMemoryGeoProduction } from './run-memory-geo-production'
+import { admitMemoryGeo, assertGeoGrants, finishMemoryGeo, memoryGeoConnection, memoryGeoRuntimeFingerprint, superviseMemoryGeoProduction } from './run-memory-geo-production'
 
 const target = 'iujasyrvypdcmkmorcud/postgres/public'
 const writer = 'src/scripts/travel-geo-write.ts'
@@ -23,15 +23,23 @@ test('supervisor stops on changed, expired or previously attempted approval befo
   try {
     const dependencies = await Promise.all([
       artifact('package.json', '{"packageManager":"pnpm@10.28.0"}'),
-      artifact('pnpm-lock.yaml'), artifact('src/scripts/run-memory-geo-production.ts'),
+      artifact('pnpm-lock.yaml'), artifact('src/scripts/run-memory-geo-production.ts', `
+        import { writeFileSync } from 'node:fs'
+        import { join } from 'node:path'
+        writeFileSync(join(process.argv[2], 'checkpoints.jsonl'), '{"commitState":"SENT_UNKNOWN"}')
+        setInterval(() => {}, 1000)
+      `),
       artifact('src/scripts/family-photo-select-tls.mjs'), artifact('src/payload/payload.config.ts'),
       artifact('packet/ca.pem', 'synthetic'),
-      artifact('packet/supervisor.json', JSON.stringify({
-        deadlineMs: 5000, adminId: 1, writerRole: 'geo_writer', readerRole: 'geo_reader', caPath: 'packet/ca.pem',
-      })),
+      artifact('tsconfig.json', '{}'),
     ])
     const artifacts = { executor: await artifact(writer), sql: [await artifact('packet/scope.sql')],
       backup: await artifact('packet/before.json'), dependencies }
+    const runtime = await artifact('src/scripts/runtime-import.ts', 'original')
+    dependencies.push(await artifact('packet/supervisor.json', JSON.stringify({
+      deadlineMs: 3500, adminId: 1, writerRole: 'geo_writer', readerRole: 'geo_reader', caPath: 'packet/ca.pem',
+      runtimeTreeSha256: await memoryGeoRuntimeFingerprint(root), writerGrants: ['public.travel_memory_days:UPDATE'],
+    })))
     async function seal(offset: number, approvalTarget = target, manifestTarget = target) {
       const validFrom = new Date(Date.now() - 120000).toISOString()
       const validUntil = new Date(Date.now() + offset).toISOString()
@@ -56,8 +64,34 @@ test('supervisor stops on changed, expired or previously attempted approval befo
     await assert.rejects(superviseMemoryGeoProduction(await seal(3000)), /cannot cover/)
     const packet = await seal(60000)
     await assert.rejects(superviseMemoryGeoProduction({ ...packet, expectedApproval: 'wrong' }), /digest changed/)
-    assert.equal((await admitMemoryGeo(packet)).limits.deadlineMs, 5000)
+    const { manifest, limits } = await admitMemoryGeo(packet)
+    assert.equal(limits.deadlineMs, 3500)
+    await artifact(runtime.path, 'drifted without listing this file in the manifest')
+    await assert.rejects(superviseMemoryGeoProduction(packet), /Runtime files drifted/)
+    await artifact(runtime.path, 'original')
     await writeFile(path.join(directory, 'checkpoints.jsonl'), '{"stage":"readback","commitState":"SENT_UNKNOWN"}\n')
+    await assert.rejects(superviseMemoryGeoProduction(packet), /Prior attempt exists/)
+    const ledger = { version: 1, runId: manifest.runId, manifestSha256: packet.expectedManifest, events: [
+      { sequence: 1, stage: 'apply', status: 'PENDING', at: new Date().toISOString(), evidencePath: 'checkpoints.jsonl' },
+    ] }
+    await writeFile(path.join(directory, 'ledger.json'), JSON.stringify(ledger).slice(0, -1))
+    const terminal = await finishMemoryGeo(packet, manifest, { exitCode: null, signal: 'SIGKILL' }, true)
+    assert.equal(terminal.status, 'UNKNOWN')
+    assert.equal(terminal.code, 'RUN_DEADLINE')
+    const read = async (name: string) => JSON.parse(await readFile(path.join(directory, name), 'utf8'))
+    assert.equal((await read('supervisor-receipt.json')).status, 'UNKNOWN')
+    assert.equal((await read('current-state.json')).status, 'UNKNOWN')
+    assert.equal((await read('ledger.json')).events.at(-1).status, 'UNKNOWN')
+    assert.equal(await readFile(path.join(directory, 'interrupted-ledger.json'), 'utf8'), JSON.stringify(ledger).slice(0, -1))
+    // A fresh synthetic packet runs a subprocess that stalls after the write checkpoint.
+    for (const file of ['supervisor-receipt.json', 'checkpoints.jsonl']) await rm(path.join(directory, file))
+    await symlink(path.join(process.cwd(), 'node_modules'), path.join(root, 'node_modules'), 'dir')
+    await writeFile(path.join(directory, 'ledger.json'), JSON.stringify({ ...ledger, events: [] }))
+    const forced = await superviseMemoryGeoProduction(packet)
+    assert.equal(forced.status, 'UNKNOWN')
+    assert.equal(forced.code, 'RUN_DEADLINE')
+    assert.equal((await read('checkpoints.jsonl')).commitState, 'SENT_UNKNOWN')
+    assert.equal((await read('current-state.json')).status, 'UNKNOWN')
     await assert.rejects(superviseMemoryGeoProduction(packet), /Prior attempt exists/)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -78,4 +112,16 @@ test('connection profile pins target, role, TLS, one connection and execution li
   assert.throws(() => memoryGeoConnection(uri, ca, 'geo_reader', 'readback', 100))
   assert.throws(() => memoryGeoConnection(uri, ca, 'geo_writer', 'write', 0))
   assert.throws(() => memoryGeoConnection(uri.replace('verify-full', 'require'), ca, 'geo_writer', 'write', 100))
+})
+
+test('effective grant policy rejects writer drift and every reader mutation grant', () => {
+  const approved = ['public.travel_memory_days:UPDATE']
+  const rows = approved.map(grant => ({ grant }))
+  assert.doesNotThrow(() => assertGeoGrants(rows, 'write', approved))
+  assert.doesNotThrow(() => assertGeoGrants([], 'readback', approved))
+  assert.throws(() => assertGeoGrants(rows, 'readback', approved), /Effective database grants/)
+  for (const grant of ['public.travel_memory_days.title:UPDATE', 'public.media:DELETE', 'ROLE_MEMBERSHIP', 'RELATION_OWNERSHIP',
+    'public.other_id_seq:USAGE', 'SCHEMA_CREATE', 'SECURITY_DEFINER_EXECUTE']) {
+    assert.throws(() => assertGeoGrants([...rows, { grant }], 'write', approved), /Effective database grants/)
+  }
 })
