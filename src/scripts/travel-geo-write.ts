@@ -63,6 +63,7 @@ export async function writeTravelGeo(req: PayloadRequest, kind: Kind, id: number
 async function writeGeoTransaction(req: PayloadRequest, kind: Kind, id: number, owner: TravelAtlasOwnerTuple,
   source: unknown, expectedRevision: string, initializeMemory?: true, published?: {
     slug: string
+    before?: ReturnType<typeof memoryGeoBeforeImage>
     beforeWrite: () => Promise<void>
     beforeCommit: (afterRevision: string) => Promise<void>
   }) {
@@ -78,6 +79,10 @@ async function writeGeoTransaction(req: PayloadRequest, kind: Kind, id: number, 
     if (geoReviewRevision(doc, parent) !== expectedRevision) throw new Error('Geo import conflict: Current changed')
     if (published) {
       requirePublishedOwner(doc, parent, owner, published.slug)
+      if (published.before) {
+        assert.deepEqual(memoryGeoBeforeImage(doc, parent, owner, published.slug), published.before,
+          'Scoped Geo before-image differs under the write lock')
+      }
       const latest = await readGeoReviewTarget(req, kind, id)
       if (geoReviewRevision(latest.doc, latest.parent) !== expectedRevision) {
         throw new Error('Published Geo blocked by a different latest version')
@@ -169,6 +174,44 @@ function requirePublishedOwner(doc: Row, parent: Row | undefined, owner: TravelA
   'Published private Moment identity changed')
 }
 
+// Persist only this owner's Geo and Base. The server still compares the full
+// existing Payload documents in memory with the same revision used by the writer.
+export function memoryGeoBeforeImage(doc: Row, parent: Row | undefined, owner: TravelAtlasOwnerTuple, slug: string) {
+  requirePublishedOwner(doc, parent, owner, slug)
+  const identity = travelAtlasOwnerIdentity(owner)
+  const entry = geoRows(doc, 'memory', true).find(item => travelAtlasOwnerIdentity(item.owner) === identity)
+  assert(entry)
+  const envelope = geoRecord(geoRecord(parent?.sourceMetadata)?.baseProjection)
+  const base = geoRecord(envelope?.atlasGeoV1)
+  return {
+    format: 'memory-geo-before-v1',
+    dayId: doc.id,
+    identity,
+    slug,
+    revision: geoReviewRevision(doc, parent),
+    geo: Object.hasOwn(entry.row, 'geo') ? { present: true, value: entry.row.geo } : { present: false },
+    base: base && Object.hasOwn(base, identity) ? { present: true, value: base[identity] } : { present: false },
+  }
+}
+
+export async function captureMemoryGeoBeforeImage(req: PayloadRequest, dayId: number, owner: TravelAtlasOwnerTuple, slug: string) {
+  assert(canManageContent({ user: req.user }), 'Payload Admin read context required')
+  const id = await req.transactionID
+  const transaction = id == null ? undefined : req.payload.db.sessions?.[id]?.db as
+    Pick<typeof req.payload.db.drizzle, 'execute'> | undefined
+  assert(transaction, 'An existing read-only transaction is required')
+  const session = await transaction.execute(sql`
+    select current_setting('transaction_read_only') as read_only,
+           current_setting('transaction_isolation') as isolation
+  `)
+  assert.deepEqual(session.rows, [{ read_only: 'on', isolation: 'repeatable read' }])
+  const { doc, parent } = await readGeoReviewTarget(req, 'memory', dayId, false)
+  const before = memoryGeoBeforeImage(doc, parent, owner, slug)
+  const latest = await readGeoReviewTarget(req, 'memory', dayId)
+  assert.equal(geoReviewRevision(latest.doc, latest.parent), before.revision, 'Latest Payload version differs')
+  return before
+}
+
 const entrypoint = 'src/scripts/travel-geo-write.ts'
 const effect = 'initialize-one-published-private-memory-moment-geo'
 const checksum = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -231,11 +274,20 @@ export async function runApprovedMemoryGeo({
   assert.equal(manifest.scope.baseline, revision)
   const point = JSON.parse(canonicalGeo(geo))
   assert(point.crs === 'WGS84' && point.latitude !== null && point.longitude !== null, 'Approved WGS84 point required')
-  const before = JSON.parse(beforeBytes.toString('utf8')) as { doc: Row; parent: Row }
-  assert.equal(before.doc.id, dayId)
-  requirePublishedOwner(before.doc, before.parent, owner, slug)
-  assert.equal(geoReviewRevision(before.doc, before.parent), revision)
-  prepareTravelGeoWrite('memory', before.doc, geoRecord(before.parent.sourceMetadata)?.baseProjection, owner, geo, true)
+  const before = JSON.parse(beforeBytes.toString('utf8'))
+  let scopedBefore: ReturnType<typeof memoryGeoBeforeImage> | undefined
+  if (before.format === 'memory-geo-before-v1') {
+    assert(before.dayId === dayId && before.identity === identity && before.slug === slug && before.revision === revision,
+      'Scoped before-image binding differs')
+    assert.deepEqual(Object.keys(before).sort(), ['base', 'dayId', 'format', 'geo', 'identity', 'revision', 'slug'])
+    assert.deepEqual(before.base, { present: false }, 'Owner Base already exists')
+    scopedBefore = before
+  } else {
+    assert.equal(before.doc.id, dayId)
+    requirePublishedOwner(before.doc, before.parent, owner, slug)
+    assert.equal(geoReviewRevision(before.doc, before.parent), revision)
+    prepareTravelGeoWrite('memory', before.doc, geoRecord(before.parent.sourceMetadata)?.baseProjection, owner, geo, true)
+  }
 
   currentState(manifest, JSON.parse((await read('ledger.json')).toString('utf8')), approval, [], {})
   const sink = fileEvidenceSink(directory, manifest, signal, { approval })
@@ -252,6 +304,7 @@ export async function runApprovedMemoryGeo({
     if (manifest.environment === 'disposable') await requireIsolatedMemoryGeoDatabase(writer)
     const result = await writeGeoTransaction(writer, 'memory', dayId, owner, geo, revision, true, {
       slug,
+      before: scopedBefore,
       async beforeWrite() {
         await sink.checkpoint({ stage, at: new Date().toISOString(), commitState: 'SENT_UNKNOWN' })
         checkAuthority()
