@@ -185,7 +185,7 @@ type VerifiedRequest = (input: {
  * adapters (separate instance for readback). No web route opens these adapters.
  */
 export async function runApprovedMemoryGeo({
-  root, directory, expectedManifest, expectedApproval, openVerifiedRequest, signal,
+  root, directory, expectedManifest, expectedApproval, openVerifiedRequest, signal, deadline,
 }: {
   root: string
   directory: string
@@ -193,6 +193,7 @@ export async function runApprovedMemoryGeo({
   expectedApproval: string
   openVerifiedRequest: VerifiedRequest
   signal: AbortSignal
+  deadline?: number
 }) {
   const read = (name: string) => readFile(path.join(directory, name))
   const manifest = JSON.parse((await read('manifest.json')).toString('utf8'))
@@ -211,6 +212,7 @@ export async function runApprovedMemoryGeo({
   const approval = JSON.parse(approvedBytes.toString('utf8'))
   function checkAuthority() {
     signal.throwIfAborted()
+    assert(deadline === undefined || performance.now() < deadline, 'Run deadline elapsed')
     assert(evaluateAuthorization(manifest, approval).recordMatches, 'Exact approval absent or expired')
   }
   checkAuthority()
