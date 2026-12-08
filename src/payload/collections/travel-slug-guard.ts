@@ -5,6 +5,8 @@ import {
   type CollectionBeforeValidateHook,
 } from 'payload'
 
+export const preserveTravelRouteIdentity = Symbol('preserveTravelRouteIdentity')
+
 type TravelCollectionSlug = 'travel-memories' | 'travel-plans'
 
 /**
@@ -77,6 +79,15 @@ export function syncTravelRouteIdentity(
       slug,
     }
 
+    if (req.context.travelRoutePreservation === preserveTravelRouteIdentity) {
+      const route = existing.docs[0]
+      const existingOwner = route?.owner
+      const existingId = typeof existingOwner?.value === 'object' ? existingOwner.value?.id : existingOwner?.value
+      if (route?.slug !== slug || existingOwner?.relationTo !== collection || existingId !== id) {
+        throw new Error('Travel route identity changed')
+      }
+      return doc
+    }
     if (existing.docs[0]) {
       await req.payload.update({
         id: existing.docs[0].id,
