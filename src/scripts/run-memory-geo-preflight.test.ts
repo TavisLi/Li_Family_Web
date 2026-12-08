@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
 import { sql } from '@payloadcms/db-postgres'
-import { checkGeoPreflightQuery, runGeoPreflightRole } from './run-memory-geo-preflight'
+import { checkGeoPreflightQuery, persistGeoPreflightReceipt, runGeoPreflightRole } from './run-memory-geo-preflight'
 
 test('preflight accepts only a repeatable-read read-only BEGIN, reads and ROLLBACK', () => {
   checkGeoPreflightQuery('begin isolation level repeatable read read only', false, false)
@@ -14,6 +17,36 @@ test('preflight accepts only a repeatable-read read-only BEGIN, reads and ROLLBA
     assert.throws(() => checkGeoPreflightQuery(statement, true, false))
   }
   assert.throws(() => checkGeoPreflightQuery('select 1', true, true))
+})
+
+test('aggregate receipt and CLI status preserve uncertainty and distinguish a confirmed block', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'geo-preflight-outcome-'))
+  type Receipt = Parameters<typeof persistGeoPreflightReceipt>[2][number]
+  const writer: Receipt = { mode: 'write', status: 'PASS', rollback: 'CONFIRMED', stage: 'rollback',
+    roundTrips: 4, inboundBytes: 1024, elapsedMs: 1000 }
+  const reader: Receipt = { ...writer, mode: 'readback' }
+  const cases: [string, Receipt[], Receipt['status']][] = [
+    ['both roles confirmed', [writer, reader], 'PASS'],
+    ['writer stopped before connecting', [{ ...writer, status: 'BLOCK', rollback: 'NOT_STARTED' }], 'BLOCK'],
+    ['reader blocked with confirmed rollback', [writer, { ...reader, status: 'BLOCK' }], 'BLOCK'],
+    ['writer timed out', [{ ...writer, status: 'UNKNOWN', rollback: 'UNKNOWN' }], 'UNKNOWN'],
+    ['reader exceeded its budget despite confirmed rollback', [writer, { ...reader, status: 'UNKNOWN' }], 'UNKNOWN'],
+    ['reader rollback not confirmed', [writer, { ...reader, rollback: 'UNKNOWN' }], 'UNKNOWN'],
+    ['unknown rollback overrides a block', [writer, { ...reader, status: 'BLOCK', rollback: 'UNKNOWN' }], 'UNKNOWN'],
+    ['reader result missing', [writer], 'UNKNOWN'],
+  ]
+  try {
+    for (const [index, [label, receipts, expected]] of cases.entries()) {
+      const attempt = path.join(directory, String(index))
+      await mkdir(attempt)
+      const cliStatus = await persistGeoPreflightReceipt(attempt, 'synthetic-manifest', receipts)
+      const receipt = JSON.parse(await readFile(path.join(attempt, 'preflight-receipt.json'), 'utf8'))
+      assert.equal(cliStatus, expected, label)
+      assert.deepEqual(receipt, { manifestSha256: 'synthetic-manifest', status: cliStatus, receipts }, label)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 const localPort = Number(process.env.GEO_PREFLIGHT_TEST_LOOPBACK_PORT)

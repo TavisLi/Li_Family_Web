@@ -51,7 +51,7 @@ export function checkGeoPreflightQuery(text: string, started: boolean, ended: bo
 }
 
 type PoolOptions = Parameters<typeof postgresAdapter>[0]['pool']
-type RoleOutcome<T> = { status: 'PASS' | 'UNKNOWN' | 'BLOCK'; rollback: string; roundTrips: number; inboundBytes: number;
+type RoleOutcome<T> = { status: 'PASS' | 'UNKNOWN' | 'BLOCK'; rollback: 'NOT_STARTED' | 'CONFIRMED' | 'UNKNOWN'; roundTrips: number; inboundBytes: number;
   elapsedMs: number; stage: string; result?: T }
 
 export async function runGeoPreflightRole<T>({
@@ -87,7 +87,7 @@ export async function runGeoPreflightRole<T>({
   let stage = 'connect'
   let began = false
   let ended = false
-  let rollback = 'NOT_STARTED'
+  let rollback: RoleOutcome<T>['rollback'] = 'NOT_STARTED'
   let status: RoleOutcome<T>['status'] = 'BLOCK'
   let result: T | undefined
   const counters = { queries: 0, roundTrips: 0, responseBytes: 0 }
@@ -160,6 +160,20 @@ export async function runGeoPreflightRole<T>({
   if (remaining() < 0 || socket.received >= byteCap || counters.roundTrips > roleLimits[mode]) status = 'UNKNOWN'
   return { status, rollback, roundTrips: counters.roundTrips, inboundBytes: socket.received,
     elapsedMs: Math.ceil(performance.now() - startedAt), stage, ...(status === 'PASS' && { result }) }
+}
+
+export async function persistGeoPreflightReceipt(directory: string, manifestSha256: string,
+  receipts: readonly (RoleOutcome<unknown> & { mode: Mode })[]) {
+  let status: RoleOutcome<unknown>['status'] = 'UNKNOWN'
+  const uncertain = receipts.some(receipt => receipt.status === 'UNKNOWN' || receipt.rollback === 'UNKNOWN' ||
+    (receipt.status === 'PASS' && receipt.rollback !== 'CONFIRMED'))
+  if (!uncertain) {
+    if (receipts.some(receipt => receipt.status === 'BLOCK')) status = 'BLOCK'
+    else if (receipts.length === 2 && receipts[0]?.mode === 'write' && receipts[1]?.mode === 'readback') status = 'PASS'
+  }
+  const aggregate = { manifestSha256, status, receipts }
+  await writeFile(path.join(directory, 'preflight-receipt.json'), JSON.stringify(aggregate), { flag: 'wx', mode: 0o600 })
+  return aggregate.status
 }
 
 async function approvedPreflight(root: string, directory: string, expectedManifest: string, expectedApproval: string) {
@@ -243,11 +257,7 @@ async function approvedPreflight(root: string, directory: string, expectedManife
     receipts.push({ mode, ...receipt })
     if (receipt.status !== 'PASS' || receipt.rollback !== 'CONFIRMED') break
   }
-  const status = receipts.length === 2 && receipts.every(receipt => receipt.status === 'PASS') ? 'PASS' : 'BLOCK'
-  await writeFile(path.join(directory, 'preflight-receipt.json'), JSON.stringify({
-    manifestSha256: expectedManifest, status, receipts,
-  }), { flag: 'wx', mode: 0o600 })
-  return status
+  return persistGeoPreflightReceipt(directory, expectedManifest, receipts)
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
