@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { manifestHash } from './run-contract.mjs'
+import { currentState, manifestHash } from './run-contract.mjs'
 import { admitMemoryGeo, assertGeoGrants, finishMemoryGeo, memoryGeoConnection, memoryGeoRuntimeFingerprint, superviseMemoryGeoProduction } from './run-memory-geo-production'
 
 const target = 'iujasyrvypdcmkmorcud/postgres/public'
@@ -83,6 +83,48 @@ test('supervisor stops on changed, expired or previously attempted approval befo
     assert.equal((await read('current-state.json')).status, 'UNKNOWN')
     assert.equal((await read('ledger.json')).events.at(-1).status, 'UNKNOWN')
     assert.equal(await readFile(path.join(directory, 'interrupted-ledger.json'), 'utf8'), JSON.stringify(ledger).slice(0, -1))
+    const approvalBytes = await readFile(path.join(directory, 'approval.json'))
+    const unknownReceipt = { manifestSha256: packet.expectedManifest, runId: manifest.runId,
+      stage: 'readback', status: 'UNKNOWN', code: 'INDEPENDENT_READBACK_UNVERIFIED',
+      commitState: 'SENT_UNKNOWN', rollbackConfirmed: false, terminalExit: 1 }
+    const terminalLedger = { ...ledger, events: [...ledger.events, { sequence: 2,
+      stage: 'readback', status: 'UNKNOWN', at: new Date().toISOString(), evidencePath: 'receipt.json' }] }
+    const completeSummary = currentState(manifest, terminalLedger, JSON.parse(approvalBytes.toString('utf8')), [], {})
+    for (const variant of ['complete', 'pending', 'block-pending', 'truncated', 'missing-ledger', 'missing-summary', 'stale-summary', 'invalid-receipt']) {
+      const partial = path.join(root, variant)
+      await mkdir(partial)
+      const receipt = variant === 'invalid-receipt' ? { ...unknownReceipt, commitState: 'COMMITTED' } :
+        variant === 'block-pending' ? { ...unknownReceipt, status: 'BLOCK', stage: 'apply',
+          code: 'PREWRITE_BLOCKED', commitState: 'NOT_SENT' } : unknownReceipt
+      const priorLedger = ['pending', 'block-pending'].includes(variant) ? ledger : terminalLedger
+      const priorBytes = JSON.stringify(priorLedger)
+      const priorSummary = variant === 'stale-summary' ? { ...completeSummary, status: 'PENDING' } : completeSummary
+      await Promise.all([
+        writeFile(path.join(partial, 'approval.json'), approvalBytes),
+        writeFile(path.join(partial, 'receipt.json'), JSON.stringify(receipt)),
+        ...(variant === 'missing-ledger' ? [] : [writeFile(path.join(partial, 'ledger.json'),
+          variant === 'truncated' ? priorBytes.slice(0, -1) : priorBytes)]),
+        writeFile(path.join(partial, 'checkpoints.jsonl'), '{"commitState":"SENT_UNKNOWN"}'),
+        ...(variant === 'missing-summary' || variant === 'pending' ? [] :
+          [writeFile(path.join(partial, 'current-state.json'), JSON.stringify(priorSummary))]),
+      ])
+      const attempt = { ...packet, directory: partial }
+      const result = await finishMemoryGeo(attempt, manifest, { exitCode: 1, signal: null }, false)
+      assert.equal(result.status, 'UNKNOWN')
+      assert.equal(result.requiresFallback, variant !== 'complete')
+      assert.equal(await readFile(path.join(partial, 'receipt.json'), 'utf8'), JSON.stringify(receipt))
+      const state = JSON.parse(await readFile(path.join(partial, 'current-state.json'), 'utf8'))
+      const finalLedger = JSON.parse(await readFile(path.join(partial, 'ledger.json'), 'utf8'))
+      assert.equal(state.status, 'UNKNOWN')
+      assert.equal(finalLedger.events.at(-1)?.status, state.status)
+      assert.equal(finalLedger.events.at(-1)?.evidencePath, state.lastEvidencePath)
+      if (variant !== 'complete') {
+        assert.equal(state.lastEvidencePath, 'supervisor-receipt.json')
+        const fallback = JSON.parse(await readFile(path.join(partial, 'supervisor-receipt.json'), 'utf8'))
+        assert.equal(fallback.code, variant === 'invalid-receipt' ? 'MISSING_TERMINAL_RECEIPT' : 'INCOMPLETE_TERMINAL_EVIDENCE')
+        assert.equal(await readFile(path.join(partial, 'checkpoints.jsonl'), 'utf8'), '{"commitState":"SENT_UNKNOWN"}')
+      }
+    }
     // A fresh synthetic packet runs a subprocess that stalls after the write checkpoint.
     for (const file of ['supervisor-receipt.json', 'checkpoints.jsonl']) await rm(path.join(directory, file))
     await symlink(path.join(process.cwd(), 'node_modules'), path.join(root, 'node_modules'), 'dir')

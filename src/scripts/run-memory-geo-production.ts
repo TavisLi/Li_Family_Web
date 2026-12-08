@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { isDeepStrictEqual } from 'node:util'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -8,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { BasePayload, createLocalReq } from 'payload'
 import { assertSelectClientConfig, selectConnectionConfig, selectTlsPeerEvidence } from './family-photo-select-tls.mjs'
-import { evaluateAuthorization, manifestHash, verifyManifestFiles } from './run-contract.mjs'
+import { currentState, evaluateAuthorization, manifestHash, verifyManifestFiles } from './run-contract.mjs'
 import type { runApprovedMemoryGeo } from './travel-geo-write'
 import { terminalDecision, terminalLedgerState } from './run-executor-terminal.mjs'
 
@@ -220,29 +221,64 @@ async function runMemoryGeoChild(packet: Packet, deadlineEpoch: number) {
 
 export async function finishMemoryGeo(packet: Packet, manifest: Awaited<ReturnType<typeof admitMemoryGeo>>['manifest'],
   ended: { exitCode: number | null; signal: string | null }, forcedDeadline: boolean) {
-  const readJson = async (file: string) => JSON.parse(await readFile(path.join(packet.directory, file), 'utf8'))
-  const receipt = await readJson('receipt.json').catch(() => null)
+  const read = (file: string) => readFile(path.join(packet.directory, file)).catch(error => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  const parse = (bytes: Buffer | null) => {
+    try { return bytes && JSON.parse(bytes.toString('utf8')) } catch { return null }
+  }
+  const [receiptBytes, ledgerBytes, summaryBytes, approvalBytes] = await Promise.all(
+    ['receipt.json', 'ledger.json', 'current-state.json', 'approval.json'].map(read))
+  const receipt = parse(receiptBytes)
+  const ledger = parse(ledgerBytes)
+  const summary = parse(summaryBytes)
+  const approval = approvalBytes && sha256(approvalBytes) === packet.expectedApproval ? parse(approvalBytes) : null
   const verified = receipt?.manifestSha256 === packet.expectedManifest && receipt?.runId === manifest.runId &&
-    ['PASS', 'BLOCK', 'UNKNOWN'].includes(receipt.status)
-  const decision = terminalDecision({ ...ended, forcedDeadline, receipt: verified ? receipt : null,
+    typeof receipt.rollbackConfirmed === 'boolean' && (
+      (receipt.status === 'PASS' && receipt.stage === 'readback' && receipt.code === 'VERIFIED' &&
+        receipt.commitState === 'COMMITTED' && receipt.rollbackConfirmed && receipt.terminalExit === 0) ||
+      (receipt.status === 'BLOCK' && receipt.stage === 'apply' && receipt.code === 'PREWRITE_BLOCKED' &&
+        receipt.commitState === 'NOT_SENT' && !receipt.rollbackConfirmed && receipt.terminalExit === 1) ||
+      (receipt.status === 'UNKNOWN' && receipt.commitState === 'SENT_UNKNOWN' && receipt.terminalExit === 1 &&
+        ((receipt.stage === 'apply' && receipt.code === 'RECONCILE_BEFORE_ANY_FURTHER_WRITE' && !receipt.rollbackConfirmed) ||
+         (receipt.stage === 'readback' && receipt.code === 'INDEPENDENT_READBACK_UNVERIFIED'))))
+  const exitDecision = terminalDecision({ ...ended, signal: ended.signal ?? (forcedDeadline ? 'SIGKILL' : null),
+    forcedDeadline, receipt: verified ? receipt : null,
     lastCheckpoint: { commitState: 'UNKNOWN' } })
-  if (decision.requiresFallback) {
-    const ledger = await readJson('ledger.json').catch(() => null)
-    let recovered = ledger
-    let state
-    try {
-      state = terminalLedgerState(manifest, ledger, decision)
-    } catch {
-      const original = await readFile(path.join(packet.directory, 'ledger.json')).catch(() => null)
-      if (original) await writeFile(path.join(packet.directory, 'interrupted-ledger.json'), original, { flag: 'wx', mode: 0o600 })
-      recovered = { version: 1, runId: manifest.runId, manifestSha256: packet.expectedManifest, events: [] }
-      state = terminalLedgerState(manifest, recovered, decision)
-    }
-    for (const [file, value] of [['supervisor-receipt.json', { ...decision, manifestSha256: packet.expectedManifest }],
-      ['ledger.json', recovered], ['current-state.json', state]] as const) {
-      await writeFile(path.join(packet.directory, file), JSON.stringify(value) + '\n',
-        { mode: 0o600, flag: file === 'supervisor-receipt.json' ? 'wx' : 'w' })
-    }
+
+  let validLedger = false
+  let consistent = false
+  try {
+    const latest = ledger.events.at(-1)
+    const derived = currentState(manifest, ledger, approval, [], {}, new Date(latest?.at ?? Date.now()))
+    validLedger = !latest || Date.parse(latest.at) <= Date.now()
+    consistent = Boolean(validLedger && approval && verified && derived.status === receipt.status && derived.stage === receipt.stage &&
+      derived.lastEvidencePath === 'receipt.json' && isDeepStrictEqual(summary, derived))
+  } catch {
+    // A partial write can leave the ledger or state unreadable.
+  }
+  if (!exitDecision.requiresFallback && consistent) return exitDecision
+
+  const decision = exitDecision.requiresFallback ? exitDecision : {
+    status: 'UNKNOWN', code: 'INCOMPLETE_TERMINAL_EVIDENCE', requiresFallback: true,
+  }
+  const recovered = validLedger ? ledger : {
+    version: 1, runId: manifest.runId, manifestSha256: packet.expectedManifest, events: [],
+  }
+  // Retain checkpoints in the active ledger. A disputed terminal event is
+  // preserved in the original bytes and replaced by the supervisor decision.
+  const disputed = recovered.events.at(-1)?.status
+  if (disputed && disputed !== 'PENDING') recovered.events.pop()
+  const state = terminalLedgerState(manifest, recovered, decision)
+  for (const [file, bytes] of [['interrupted-ledger.json', !validLedger || disputed && disputed !== 'PENDING' ? ledgerBytes : null],
+    ['interrupted-current-state.json', summaryBytes]] as const) {
+    if (bytes) await writeFile(path.join(packet.directory, file), bytes, { mode: 0o600, flag: 'wx' })
+  }
+  for (const [file, value] of [['supervisor-receipt.json', { ...decision, manifestSha256: packet.expectedManifest }],
+    ['ledger.json', recovered], ['current-state.json', state]] as const) {
+    await writeFile(path.join(packet.directory, file), JSON.stringify(value) + '\n',
+      { mode: 0o600, flag: file === 'supervisor-receipt.json' ? 'wx' : 'w' })
   }
   return decision
 }
