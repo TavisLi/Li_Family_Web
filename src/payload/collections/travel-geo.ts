@@ -1,3 +1,4 @@
+import { text as validateText, type TextFieldValidation } from 'payload/shared'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { CollectionAfterReadHook, CollectionBeforeValidateHook, Field } from 'payload'
@@ -60,6 +61,17 @@ export const omitUnreadablePlanGeoStops: CollectionAfterReadHook<TravelPlan> = (
 }
 
 type Row = Record<string, unknown>
+export const preserveUntranslatedGeoTitle = Symbol('preserveUntranslatedGeoTitle')
+
+// A controlled English Geo name update may visit required story fields. Keep
+// their existing absence without creating translations or accepting title edits.
+export const validateMemoryDayTitle: TextFieldValidation = (value, options) => {
+  const { req, operation, previousValue } = options
+  if (req.context.preserveGeoTitle === preserveUntranslatedGeoTitle && req.locale === 'en' &&
+    operation === 'update' && value == null && previousValue == null) return true
+  return validateText(value, options)
+}
+
 export function geoRecord(value: unknown): Row | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined
 }

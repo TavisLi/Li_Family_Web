@@ -1,15 +1,19 @@
 // Disposable PG17 Unix-socket acceptance. No application or Production credentials.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { realpath, stat, readFile, writeFile } from 'node:fs/promises'
+import { realpath, stat, readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { createLocalReq, getPayload } from 'payload'
 import { memoryGeoCandidateEndpoint } from '../../payload/collections/travel-memory-geo-candidate'
-import { prepareTravelGeoWrite, writeTravelGeo } from '../travel-geo-write'
+import { prepareTravelGeoWrite, runApprovedMemoryGeo, writeTravelGeo } from '../travel-geo-write'
 import { travelAtlasOwnerIdentity } from '../../lib/travel-atlas'
+
+import { geoReviewRevision, readGeoReviewTarget } from '../../payload/collections/travel-geo-review'
+import { manifestHash } from '../run-contract.mjs'
 
 const directory=await realpath(process.cwd())
 assert.match(directory,/^\/private\/tmp\/memory-geo-candidate\.[a-zA-Z0-9]+$/)
@@ -195,11 +199,131 @@ async function exercise() {
     cases:['accept/reject no mutation','owner and revision','tamper','parallel claim','restart replay','lost acknowledgement',
       'existing Geo or Base','atomic rollback and alternate candidate blocked','Admin, origin and Production denial','non-isolated local and remote adapter denied before I/O'],productionConnections:0}))
 }
+async function exercisePublished() {
+  const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+  const worker = 'src/scripts/travel-geo-write.ts'
+  const root = fileURLToPath(new URL('../../../', import.meta.url))
+  for (const file of [worker, 'package.json', 'pnpm-lock.yaml']) {
+    await mkdir(path.dirname(path.join(directory, file)), { recursive: true })
+    await copyFile(path.join(root, file), path.join(directory, file))
+  }
+  const pnpm = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).packageManager.slice(5)
+  const reader = await getPayload({ key: 'published-geo-fixture-reader',
+    config: { ...config, telemetry: false, typescript: { ...config.typescript, autoGenerate: false },
+      db: postgresAdapter({ pool, push: false }) } })
+  const user = await payload.create({ collection: 'users', data: { email: 'fixture@invalid.test',
+    password: 'synthetic-password', role: 'admin', familyRole: 'family', displayName: 'Fixture', slug: 'fixture' } })
+  const writerReq = () => createLocalReq({ user: { ...user, collection: 'users' } }, payload)
+  const readerReq = () => createLocalReq({ user: { ...user, collection: 'users' } }, reader)
+  const geo = { name: { 'zh-TW': '測試地點', en: 'Fixture site' }, latitude: 0, longitude: 0,
+    crs: 'WGS84', originalCRS: 'WGS84', provenance: 'human-provided-wgs84' }
+
+  try {
+    const checks = ['verified', 'draft-drift', 'existing-geo', 'existing-base', 'base-failure', 'readback-unknown']
+    for (const label of checks) {
+      const slug = `fixture-${label}`
+      const memory = await payload.create({ collection: 'travel-memories', locale: 'zh-TW', data: {
+        title: 'Fixture', slug, startDate: '2026-01-01', endDate: '2026-01-03', isPrivate: true, _status: 'published',
+        sourceMetadata: { baseProjection: { keep: 'unchanged' } },
+      } })
+      const day = await payload.create({ collection: 'travel-memory-days', locale: 'zh-TW', data: {
+        title: 'Fixture day', day: 1, dayKey: 'day-01', memory: memory.id, _status: 'published',
+        moments: [{ momentKey: 'target', title: 'Target' }, { momentKey: 'keep', title: 'Keep' }],
+      } })
+      const owner = ['memory', memory.id, 'day-01', 'target'] as const
+      const identity = travelAtlasOwnerIdentity(owner)
+      const before = await readGeoReviewTarget(await readerReq(), 'memory', day.id, false)
+      const routes = () => observer.query('SELECT * FROM travel_route_identities ORDER BY id').then(result => result.rows)
+      const beforeRoutes = await routes()
+      const revision = geoReviewRevision(before.doc, before.parent)
+      const candidate = { dayId: day.id, owner, slug, revision, geo, audience: 'family' }
+      const packet = path.join(directory, label)
+      await mkdir(packet, { mode: 0o700 })
+      await writeFile(path.join(packet, 'candidate.json'), JSON.stringify(candidate))
+      await writeFile(path.join(packet, 'before.json'), JSON.stringify(before))
+      const artifact = async (file: string) => ({ path: file, sha256: sha(await readFile(path.join(directory, file))) })
+      const stopConditions = ['drift', 'conflict', 'unknown']
+      const manifest = {
+        version: 1, runId: label, environment: 'disposable', target: 'private-pg17-fixture',
+        runtime: { node: process.versions.node, pnpm, bootstrap: { entrypoint: worker, envNames: [] }, schemaPush: 'disabled' },
+        scope: { include: [identity], exclude: ['publish', 'overwrite'], expectedEffects: [
+          'initialize-one-published-private-memory-moment-geo',
+        ], stopConditions, baseline: revision },
+        artifacts: { executor: await artifact(worker), sql: [], backup: await artifact(`${label}/before.json`),
+          dependencies: await Promise.all(['package.json', 'pnpm-lock.yaml', `${label}/candidate.json`].map(artifact)) },
+        approval: { action: 'local', allowed: ['local'], excluded: ['production-content'],
+          validFrom: new Date(Date.now() - 1000).toISOString(), validUntil: new Date(Date.now() + 60000).toISOString() },
+      }
+      const manifestSha256 = manifestHash(manifest)
+      const approval = { source: 'synthetic-test', manifestSha256, action: 'local', environment: manifest.environment,
+        target: manifest.target, scope: [identity], baseline: revision, stopConditions,
+        validFrom: manifest.approval.validFrom, validUntil: manifest.approval.validUntil, revoked: false }
+      const approvalBytes = Buffer.from(JSON.stringify(approval))
+      await Promise.all([
+        writeFile(path.join(packet, 'manifest.json'), JSON.stringify(manifest)),
+        writeFile(path.join(packet, 'approval.json'), approvalBytes),
+        writeFile(path.join(packet, 'ledger.json'), JSON.stringify({ version: 1, runId: label, manifestSha256, events: [] })),
+      ])
+      if (label === 'draft-drift') {
+        await payload.update({ collection: 'travel-memory-days', id: day.id, data: { title: 'New draft' }, draft: true })
+      }
+      if (label === 'existing-geo') {
+        await payload.update({ collection: 'travel-memory-days', id: day.id, locale: 'zh-TW',
+          data: { moments: [{ momentKey: 'target', title: 'Target', geo: { ...geo, name: 'Existing' } } as never,
+            { momentKey: 'keep', title: 'Keep' } as never] } })
+      }
+      if (label === 'existing-base') {
+        await payload.update({ collection: 'travel-memories', id: memory.id,
+          data: { sourceMetadata: { baseProjection: { atlasGeoV1: { [identity]: geo } } } } })
+      }
+      const preExecution = await readGeoReviewTarget(await readerReq(), 'memory', day.id, false)
+      const run = () => runApprovedMemoryGeo({
+        root: directory, directory: packet, expectedManifest: manifestSha256, expectedApproval: sha(approvalBytes),
+        signal: AbortSignal.timeout(20000),
+        async openVerifiedRequest({ mode }) {
+          if (mode === 'readback' && label === 'readback-unknown') throw new Error('Synthetic lost readback')
+          return mode === 'write' ? writerReq() : readerReq()
+        },
+      })
+      const update = payload.update
+      if (label === 'base-failure') {
+        payload.update = ((...args: Parameters<typeof update>) => {
+          if (args[0].collection === 'travel-memories') throw new Error('Synthetic Base write failure')
+          return update.apply(payload, args)
+        }) as typeof payload.update
+      }
+      const receipt = await run().finally(() => { payload.update = update })
+      if (label === 'verified' || label === 'readback-unknown') {
+        assert.deepEqual(await routes(), beforeRoutes, 'the existing route row is untouched')
+        assert.equal(receipt.status, label === 'verified' ? 'PASS' : 'UNKNOWN')
+        assert.equal(receipt.rollbackConfirmed, label === 'verified')
+        assert.equal(receipt.commitState, label === 'verified' ? 'COMMITTED' : 'SENT_UNKNOWN')
+        const { doc, parent } = await readGeoReviewTarget(await readerReq(), 'memory', day.id, false)
+        assert.equal(doc._status, 'published')
+        assert.equal(parent?.isPrivate, true)
+        const rows = (doc.moments as Array<{ geo?: { approval?: { snapshot?: string } } }>)
+        assert(!rows[0]?.geo?.approval?.snapshot)
+        assert.deepEqual(rows[1], (before.doc.moments as unknown[])[1])
+        await assert.rejects(run, /already started|EEXIST/)
+      } else {
+        assert.equal(receipt.status, label === 'base-failure' ? 'UNKNOWN' : 'BLOCK')
+        assert.equal(receipt.commitState, label === 'base-failure' ? 'SENT_UNKNOWN' : 'NOT_SENT')
+        assert.deepEqual(await readGeoReviewTarget(await readerReq(), 'memory', day.id, false), preExecution)
+      }
+    }
+    console.log(JSON.stringify({ status: 'PASS', checks, replay: 'BLOCK', rollback: 'CONFIRMED', productionConnections: 0 }))
+  } finally {
+    const readerPool = reader.db.pool
+    await reader.destroy()
+    if (!readerPool.ending) await readerPool.end()
+  }
+}
 try {
   if(replay) {
     const args=JSON.parse(await readFile('/dev/stdin','utf8'))
     console.log(JSON.stringify(await request(args.dayId,{action:'adopt',candidateId:args.candidateId})))
-  } else await exercise()
+  } else if (process.argv[2] === 'published') await exercisePublished()
+  else await exercise()
 } finally {
   const dbPool=payload.db.pool
   await payload.destroy()

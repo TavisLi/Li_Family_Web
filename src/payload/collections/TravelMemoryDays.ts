@@ -1,7 +1,7 @@
 import { memoryGeoCandidateEndpoint } from './travel-memory-geo-candidate'
 import { travelGeoReviewEndpoints } from './travel-geo-review'
 import { lockTravelGeoWrites } from './travel-geo-lock'
-import { travelGeoGuard, travelGeoAccessRevisionField, travelGeoField } from './travel-geo'
+import { travelGeoGuard, travelGeoAccessRevisionField, travelGeoField, validateMemoryDayTitle } from './travel-geo'
 import { randomUUID } from 'node:crypto'
 
 import type { CollectionBeforeValidateHook, CollectionConfig, Where } from 'payload'
@@ -91,7 +91,7 @@ export const TravelMemoryDays: CollectionConfig = {
     { name: 'day', type: 'number', required: true, min: 1 },
     { name: 'date', type: 'date', required: false, index: true },
     { name: 'dateLabel', type: 'text', required: false, localized: true },
-    { name: 'title', type: 'text', required: true, localized: true },
+    { name: 'title', type: 'text', required: true, localized: true, validate: validateMemoryDayTitle },
     { name: 'theme', type: 'text', required: false, localized: true },
     { name: 'story', type: 'textarea', required: false, localized: true },
     {
@@ -121,7 +121,7 @@ export const TravelMemoryDays: CollectionConfig = {
         { name: 'time', type: 'text', required: false },
         travelGeoField(),
         { name: 'location', type: 'text', required: false, localized: true },
-        { name: 'title', type: 'text', required: true, localized: true },
+        { name: 'title', type: 'text', required: true, localized: true, validate: validateMemoryDayTitle },
         { name: 'body', type: 'textarea', required: false, localized: true },
         { name: 'transport', type: 'text', required: false, localized: true },
         {

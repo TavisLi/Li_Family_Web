@@ -41,13 +41,13 @@ export function geoApprovalSnapshot(owner: TravelAtlasOwnerTuple, geo: unknown, 
   ])
 }
 
-export async function readGeoReviewTarget(req: PayloadRequest, kind: Kind, id: number) {
+export async function readGeoReviewTarget(req: PayloadRequest, kind: Kind, id: number, draft = true) {
   const doc = await req.payload.findByID({ collection: kind === 'plan' ? 'travel-plans' : 'travel-memory-days', id,
-    locale: 'all', fallbackLocale: false, depth: 0, draft: true, overrideAccess: false, req })
+    locale: 'all', fallbackLocale: false, depth: 0, draft, overrideAccess: false, req })
   const row = doc as unknown as Row
   const memory = geoRecord(row.memory)?.id ?? row.memory
   const parent = kind === 'memory' ? await req.payload.findByID({ collection: 'travel-memories', id: memory as number,
-    locale: 'all', fallbackLocale: false, depth: 0, draft: true, overrideAccess: false, req }) : undefined
+    locale: 'all', fallbackLocale: false, depth: 0, draft, overrideAccess: false, req }) : undefined
   return { doc: row, parent: parent as unknown as Row | undefined }
 }
 
