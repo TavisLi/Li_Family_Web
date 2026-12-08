@@ -281,6 +281,15 @@ export interface User {
  */
 export interface Media {
   id: number;
+  photoCoordinates?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   familyAssetKey?: string | null;
   type: 'photo' | 'video';
   youtubeUrl?: string | null;
@@ -1501,6 +1510,7 @@ export interface CommentsSelect<T extends boolean = true> {
  * via the `definition` "media_select".
  */
 export interface MediaSelect<T extends boolean = true> {
+  photoCoordinates?: T;
   familyAssetKey?: T;
   type?: T;
   youtubeUrl?: T;
