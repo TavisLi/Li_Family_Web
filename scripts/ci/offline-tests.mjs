@@ -88,6 +88,7 @@ const files = [
   'src/scripts/travel-geo-write.test.ts',
   'src/scripts/travel-geo-write-transaction.test.ts',
   'src/scripts/run-memory-geo-production.test.ts',
+  'src/scripts/run-memory-geo-preflight.test.ts',
   'src/scripts/travel-geo-migration.test.ts',
   'src/scripts/travel-legacy-cleanup-package.test.ts',
   'src/scripts/travel-memory-current-session.test.mjs',

@@ -6,10 +6,10 @@ import { createRequire } from 'node:module'
 import { realpath, stat, readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { postgresAdapter } from '@payloadcms/db-postgres'
-import { createLocalReq, getPayload } from 'payload'
+import { postgresAdapter, sql } from '@payloadcms/db-postgres'
+import { createLocalReq, getPayload, initTransaction } from 'payload'
 import { memoryGeoCandidateEndpoint } from '../../payload/collections/travel-memory-geo-candidate'
-import { prepareTravelGeoWrite, runApprovedMemoryGeo, writeTravelGeo } from '../travel-geo-write'
+import { captureMemoryGeoBeforeImage, prepareTravelGeoWrite, runApprovedMemoryGeo, writeTravelGeo } from '../travel-geo-write'
 import { travelAtlasOwnerIdentity } from '../../lib/travel-atlas'
 
 import { geoReviewRevision, readGeoReviewTarget } from '../../payload/collections/travel-geo-review'
@@ -199,7 +199,7 @@ async function exercise() {
     cases:['accept/reject no mutation','owner and revision','tamper','parallel claim','restart replay','lost acknowledgement',
       'existing Geo or Base','atomic rollback and alternate candidate blocked','Admin, origin and Production denial','non-isolated local and remote adapter denied before I/O'],productionConnections:0}))
 }
-async function exercisePublished() {
+async function exercisePublished(scoped = false) {
   const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
   const worker = 'src/scripts/travel-geo-write.ts'
   const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -219,7 +219,7 @@ async function exercisePublished() {
     crs: 'WGS84', originalCRS: 'WGS84', provenance: 'human-provided-wgs84' }
 
   try {
-    const checks = ['verified', 'draft-drift', 'existing-geo', 'existing-base', 'base-failure', 'readback-unknown']
+    const checks = scoped ? ['verified', 'scoped-drift'] : ['verified', 'draft-drift', 'existing-geo', 'existing-base', 'base-failure', 'readback-unknown']
     for (const label of checks) {
       const slug = `fixture-${label}`
       const memory = await payload.create({ collection: 'travel-memories', locale: 'zh-TW', data: {
@@ -240,7 +240,32 @@ async function exercisePublished() {
       const packet = path.join(directory, label)
       await mkdir(packet, { mode: 0o700 })
       await writeFile(path.join(packet, 'candidate.json'), JSON.stringify(candidate))
-      await writeFile(path.join(packet, 'before.json'), JSON.stringify(before))
+      let backup: unknown = before
+      if (scoped) {
+        const unscopedReq = await readerReq()
+        assert(await initTransaction(unscopedReq))
+        try {
+          await assert.rejects(captureMemoryGeoBeforeImage(unscopedReq, day.id, owner, slug))
+        } finally {
+          await reader.db.rollbackTransaction(unscopedReq.transactionID)
+        }
+        const req = await readerReq()
+        assert(await initTransaction(req))
+        const txId = await req.transactionID
+        assert(txId != null)
+        try {
+          const tx = reader.db.sessions[txId]?.db as Pick<typeof reader.db.drizzle, 'execute'>
+          await tx.execute(sql`set transaction isolation level repeatable read, read only`)
+          const captured = await captureMemoryGeoBeforeImage(req, day.id, owner, slug)
+          assert.equal(captured.revision, revision)
+          assert(!JSON.stringify(captured).includes('Keep'))
+          assert(!JSON.stringify(captured).includes('unchanged'))
+          backup = label === 'scoped-drift' ? { ...captured, geo: { present: true, value: geo } } : captured
+        } finally {
+          await reader.db.rollbackTransaction(txId)
+        }
+      }
+      await writeFile(path.join(packet, 'before.json'), JSON.stringify(backup))
       const artifact = async (file: string) => ({ path: file, sha256: sha(await readFile(path.join(directory, file))) })
       const stopConditions = ['drift', 'conflict', 'unknown']
       const manifest = {
@@ -322,7 +347,8 @@ try {
   if(replay) {
     const args=JSON.parse(await readFile('/dev/stdin','utf8'))
     console.log(JSON.stringify(await request(args.dayId,{action:'adopt',candidateId:args.candidateId})))
-  } else if (process.argv[2] === 'published') await exercisePublished()
+  } else if (process.argv[2] === 'published-scoped') await exercisePublished(true)
+  else if (process.argv[2] === 'published') await exercisePublished()
   else await exercise()
 } finally {
   const dbPool=payload.db.pool

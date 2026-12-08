@@ -156,7 +156,7 @@ async function runMemoryGeoChild(packet: Packet, deadlineEpoch: number) {
     const pool = memoryGeoConnection(uris[mode], ca, role, mode, remaining)
     const config = await (await import('../payload/payload.config')).default
     signal.throwIfAborted()
-    const adapter = postgresAdapter({ pool, schemaName: 'public', push: false, disableCreateDatabase: true, extensions: [] })
+    const adapter = postgresAdapter({ pool, push: false, disableCreateDatabase: true, extensions: [] })
     const payload = await new BasePayload().init({
       disableDBConnect: true, disableOnInit: true,
       config: { ...config, telemetry: false,
