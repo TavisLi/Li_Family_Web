@@ -1,5 +1,6 @@
 import type { CollectionConfig, TextFieldSingleValidation } from 'payload'
 
+import { readFamilyPhotoCoordinates } from '../../lib/data/family-photo-coordinates'
 import { canManageContent } from '../access/is-admin'
 import { isFamilyAssetKey, photoSizes, projectFamilyMediaUrls, protectFamilyMediaStorage } from '../family-media'
 
@@ -29,11 +30,35 @@ export const Media: CollectionConfig = {
     update: ({ req }) => canManageContent({ user: req.user }),
     delete: ({ req }) => canManageContent({ user: req.user }),
   },
+  endpoints: [{
+    path: '/:id/photo-coordinates',
+    method: 'get',
+    handler: async req => {
+      const id = req.routeParams?.id
+      const point = typeof id === 'string' && /^[1-9][0-9]*$/.test(id)
+        ? await readFamilyPhotoCoordinates(req, Number(id))
+        : null
+      const options = { headers: { 'Cache-Control': 'private, no-store' } }
+      return point ? Response.json(point, options) : new Response(null, { ...options, status: 404 })
+    },
+  }],
   hooks: {
-    beforeValidate: [protectFamilyMediaStorage],
-    afterRead: [projectFamilyMediaUrls],
+    beforeValidate: [protectFamilyMediaStorage, ({ data }) => {
+      if (data) delete data.photoCoordinates
+      return data
+    }],
+    afterRead: [projectFamilyMediaUrls, ({ doc }) => {
+      delete doc.photoCoordinates
+      return doc
+    }],
   },
   fields: [
+    {
+      name: 'photoCoordinates',
+      type: 'json',
+      admin: { hidden: true },
+      access: { read: () => false, create: () => false, update: () => false },
+    },
     {
       name: 'familyAssetKey',
       type: 'text',

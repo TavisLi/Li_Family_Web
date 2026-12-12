@@ -53,6 +53,12 @@ export function memoryV2Coverage(): Row[] {
           source: 'Source v2 禁止手填', meaning: '本機 Admin Geo 候選審核介面；此 UI 欄位不儲存資料' })
         continue
       }
+      if (path === 'Media.photoCoordinates') {
+        rows.push({ path, classification: 'cms/system-managed', required: '可選',
+          source: '受控座標回填；Source v2 禁止手填',
+          meaning: '私人回憶照片座標；僅供有權讀取該回憶的家人查閱' })
+        continue
+      }
       const geo = field.name === 'geoAccessRevision' || /\.geo(?:\.|$)/.test(path)
       const privateAsset = path === 'Media.familyAssetKey'
       const system = geo || privateAsset || field.name === 'sourceMetadata' || path.includes('.sourceMetadata.') ||

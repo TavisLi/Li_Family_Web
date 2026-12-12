@@ -22,6 +22,7 @@ import * as migration_20260925_042448_issue140_dependency_upgrade from './202609
 import * as migration_20260926_020144_issue140_media_object_key from './20260926_020144_issue140_media_object_key';
 import * as migration_20261031_052622_issue180_optional_geo from './20261031_052622_issue180_optional_geo';
 import * as migration_20261120_112809_family_media_key from './20261120_112809_family_media_key';
+import * as migration_20261208_110105_photo_coordinates from './20261208_110105_photo_coordinates';
 
 export const migrations = [
   {
@@ -142,6 +143,11 @@ export const migrations = [
   {
     up: migration_20261120_112809_family_media_key.up,
     down: migration_20261120_112809_family_media_key.down,
-    name: '20261120_112809_family_media_key'
+    name: '20261120_112809_family_media_key',
+  },
+  {
+    up: migration_20261208_110105_photo_coordinates.up,
+    down: migration_20261208_110105_photo_coordinates.down,
+    name: '20261208_110105_photo_coordinates'
   },
 ];
