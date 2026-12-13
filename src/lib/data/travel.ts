@@ -24,6 +24,7 @@ import {
   type TravelReaction,
 } from '@/lib/travel-interactions'
 import { getCurrentUser, userReq } from './auth'
+import { readFamilyGalleryPhotoPoints } from './family-photo-coordinates'
 import { getPayloadClient } from './payload'
 import { readTravelMemoryChildAfterOwner } from './travel-memory-child-access'
 
@@ -250,7 +251,17 @@ export async function getTravelMemoryGalleryBySlug(
         where: { memory: { equals: context.memory.id } },
         ...userReq(context.user),
       })
-      return toTravelMemoryGallery(context.memory, days.docs, filters)
+      const gallery = toTravelMemoryGallery(context.memory, days.docs, filters)
+      if (gallery.memory.presentationStyle !== 'editorial-journal') return gallery
+
+      const publishedDayKeys = new Set(days.docs.filter(day => day._status === 'published').map(day => day.dayKey))
+      const placedMediaIds = gallery.items.flatMap(item =>
+        item.type === 'photo' && item.media.familyAssetKey && item.dayKey && publishedDayKeys.has(item.dayKey)
+          ? [item.media.id]
+          : [],
+      )
+      const photoPoints = await readFamilyGalleryPhotoPoints(context.payload, context.user, context.memory, placedMediaIds)
+      return { ...gallery, photoPoints }
     },
   })
 }
@@ -278,7 +289,7 @@ async function getTravelMemoryReadContext(slug: string, includeGallery = false) 
       summary: true,
       title: true,
       travelLedger: true,
-      ...(includeGallery ? { galleryImages: true } : {}),
+      ...(includeGallery ? { galleryImages: true, _status: true } : {}),
     },
     where: { slug: { equals: slug } },
     ...userReq(user),
