@@ -1,3 +1,4 @@
+import type { Wgs84Coordinate } from '@/lib/travel-atlas'
 import type { Media, TravelMemory, TravelMemoryDay } from '@/payload/payload-types'
 import { toSafeYouTubeExternalUrl, toYouTubeVideoIdentity } from '@/features/travel/youtube'
 
@@ -107,6 +108,7 @@ export type TravelMemoryGallery = {
   totalItems: number
   totalPages: number
   items: TravelMemoryGalleryItem[]
+  photoPoints?: Partial<Record<Media['id'], Wgs84Coordinate>>
 }
 
 export type TravelMemoryGalleryFilters = {

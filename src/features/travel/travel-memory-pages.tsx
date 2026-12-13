@@ -12,8 +12,10 @@ import type {
   TravelMemoryPresentationStyle,
 } from '@/lib/travel-memory'
 import type { Media, TravelMemoryDay } from '@/payload/payload-types'
+import type { TravelAtlasEntry } from '@/lib/travel-atlas'
 import { cn } from '@/lib/utils'
 import { toSafeYouTubeExternalUrl, toYouTubeEmbedUrl } from './youtube'
+import { TravelGalleryExplorer } from './travel-gallery-explorer'
 import { SourceBody } from './travel-source-sections'
 
 type OverviewRenderer = ComponentType<{ memory: TravelMemoryOverview }>
@@ -880,11 +882,50 @@ function DayLogistics({
 
 function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
   const visual = styleProfile('editorial-journal')
+  const entries: TravelAtlasEntry<null>[] = []
+  const cards: Record<string, React.ReactNode> = {}
+  for (const item of gallery.items) {
+    if (item.type !== 'photo') continue
+    const coordinate = gallery.photoPoints?.[item.media.id]
+    if (!coordinate) continue
+    const id = String(item.media.id)
+    const title = item.location || item.media.altText
+    entries.push({ id, title, coordinate, item: null })
+    cards[id] = (
+      <figure className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-4">
+        <div>
+          <GalleryPhoto className="aspect-square rounded-none" fallbackLabel={title} fit="cover" media={item.media} sizes="96px" tone="travel" />
+        </div>
+        <figcaption>
+          <p className="font-serif text-base leading-snug text-[#29251f]">{title}</p>
+          <p className="mt-1 font-mono text-xs text-[#a34031]">DAY {item.day}{item.time ? ` · ${item.time}` : ''}</p>
+          {item.caption && <p className="mt-1 line-clamp-2 text-sm text-[#625a50]">{item.caption}</p>}
+          {item.dayKey && item.momentKey && <Link className="mt-2 inline-flex text-xs font-semibold text-[#a34031] underline underline-offset-4" href={`/travel/${gallery.memory.slug}/day/${item.dayKey}#moment-${item.momentKey}`}>回到每日故事</Link>}
+        </figcaption>
+      </figure>
+    )
+  }
+  const photos = gallery.items.length ? (
+    <div className={cn('grid gap-y-12', gallery.photoPoints ? 'gap-x-6 sm:grid-cols-2' : 'mt-16 gap-x-10 gap-y-16 md:grid-cols-2')}>
+      {gallery.items.map((item, index) => (
+        <figure className={cn(index % 3 === 1 && (gallery.photoPoints ? 'sm:mt-10' : 'md:mt-20'))} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
+          {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="rounded-none border border-[#cfc2ae]" fallbackLabel={item.caption || item.media.altText} layout="intrinsic" media={item.media} sizes={gallery.photoPoints ? "(min-width: 1024px) 28vw, (min-width: 640px) 50vw, 100vw" : "(min-width: 768px) 50vw, 100vw"} tone="travel" />}
+          <figcaption className={cn('mt-4 grid gap-2 border-t border-[#cfc2ae] pt-4', gallery.photoPoints ? 'xl:grid-cols-[5.5rem_1fr]' : 'sm:grid-cols-[7rem_1fr]')}>
+            <p className="font-mono text-xs tabular-nums text-[#a34031]">{item.unclassified ? (item.type === 'youtube' ? '全旅程影片' : 'ARCHIVE') : `DAY ${item.day}${item.time ? ` · ${item.time}` : ''}`}</p>
+            <div>
+              <p className="font-serif text-base italic leading-7 text-[#625a50]">{item.caption || '此影像未附敘事說明。'}</p>
+              {item.dayKey && item.momentKey ? <Link className="mt-3 inline-flex text-xs font-semibold text-[#a34031]" href={`/travel/${gallery.memory.slug}/day/${item.dayKey}#moment-${item.momentKey}`}>回到每日故事</Link> : null}
+            </div>
+          </figcaption>
+        </figure>
+      ))}
+    </div>
+  ) : <EmptyState text="這個篩選條件尚未有已發布照片或影片。" visual={visual} />
   return (
-    <main className="min-h-screen bg-[#f7f2e9] px-5 pb-28 pt-12 text-[#29251f] md:px-10 md:pt-20" data-travel-memory-layout="editorial-gallery" data-travel-memory-style="editorial-journal">
+    <main className={cn("min-h-screen bg-[#f7f2e9] px-5 pb-28 text-[#29251f] md:px-10 md:pt-20", gallery.photoPoints ? "pt-8" : "pt-12")} data-travel-memory-layout="editorial-gallery" data-travel-memory-style="editorial-journal">
       <div className="mx-auto w-full max-w-7xl">
         <Link className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#806f5d] transition hover:text-[#a34031]" href={`/travel/${gallery.memory.slug}`}><ArrowLeft className="size-4" aria-hidden="true" />回到旅行首頁</Link>
-        <header className="mt-12 grid gap-7 border-b border-[#cfc2ae] pb-12 md:grid-cols-[1fr_0.45fr] md:items-end">
+        <header className={cn("grid border-b border-[#cfc2ae] md:mt-12 md:grid-cols-[1fr_0.45fr] md:items-end md:gap-7 md:pb-12", gallery.photoPoints ? "mt-8 gap-5 pb-7" : "mt-12 gap-7 pb-12")}>
           <div>
             <p className="font-serif text-lg italic text-[#a34031]">視覺檔案</p>
             <h1 className="mt-3 max-w-4xl text-balance font-serif text-5xl leading-[0.96] tracking-[-0.04em] md:text-8xl">{gallery.memory.title}・完整相簿</h1>
@@ -892,22 +933,9 @@ function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
           <p className="max-w-sm text-sm leading-7 text-[#625a50]">依日期、類型與地點閱讀照片及影片；每日影像仍保留返回故事的位置。</p>
         </header>
         <GalleryFilters gallery={gallery} visual={visual} />
-        {gallery.items.length ? (
-          <div className="mt-16 grid gap-x-10 gap-y-16 md:grid-cols-2">
-            {gallery.items.map((item, index) => (
-              <figure className={cn(index % 3 === 1 && 'md:mt-20')} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
-                {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="rounded-none border border-[#cfc2ae]" fallbackLabel={item.caption || item.media.altText} layout="intrinsic" media={item.media} sizes="(min-width: 768px) 50vw, 100vw" tone="travel" />}
-                <figcaption className="mt-4 grid gap-2 border-t border-[#cfc2ae] pt-4 sm:grid-cols-[7rem_1fr]">
-                  <p className="font-mono text-xs tabular-nums text-[#a34031]">{item.unclassified ? (item.type === 'youtube' ? '全旅程影片' : 'ARCHIVE') : `DAY ${item.day}${item.time ? ` · ${item.time}` : ''}`}</p>
-                  <div>
-                    <p className="font-serif text-base italic leading-7 text-[#625a50]">{item.caption || '此影像未附敘事說明。'}</p>
-                    {item.dayKey && item.momentKey ? <Link className="mt-3 inline-flex text-xs font-semibold text-[#a34031]" href={`/travel/${gallery.memory.slug}/day/${item.dayKey}#moment-${item.momentKey}`}>回到每日故事</Link> : null}
-                  </div>
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        ) : <EmptyState text="這個篩選條件尚未有已發布照片或影片。" visual={visual} />}
+        {gallery.photoPoints ? (
+          <TravelGalleryExplorer entries={entries} cards={cards}>{photos}</TravelGalleryExplorer>
+        ) : photos}
         <GalleryPagination gallery={gallery} visual={visual} />
       </div>
     </main>

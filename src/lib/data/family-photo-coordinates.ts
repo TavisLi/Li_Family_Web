@@ -1,6 +1,7 @@
-import type { PayloadRequest } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 
-import type { Media } from '../../payload/payload-types'
+import type { Media, TravelMemory, User } from '../../payload/payload-types'
+import type { TravelMemoryGallery } from '../travel-memory'
 import { isRecordId, isStoredPhotoCoordinates } from '../photo-coordinates'
 
 export async function readFamilyPhotoCoordinates(req: PayloadRequest, mediaId: number) {
@@ -32,4 +33,31 @@ export async function readFamilyPhotoCoordinates(req: PayloadRequest, mediaId: n
     limit: 1, pagination: false, select: {},
   })
   return docs.length ? { latitude: point.latitude, longitude: point.longitude } : null
+}
+
+/** The caller supplies only placements from published days read with owner access enforced. */
+export async function readFamilyGalleryPhotoPoints(
+  payload: Payload,
+  user: User | null,
+  memory: Pick<TravelMemory, 'id' | 'isPrivate' | '_status'>,
+  placedMediaIds: readonly number[],
+): Promise<TravelMemoryGallery['photoPoints']> {
+  if (user?.collection !== 'users' || user.role !== 'family' || memory.isPrivate !== true || memory._status !== 'published') return undefined
+  if (!placedMediaIds.length) return {}
+
+  const { docs } = await payload.db.find<Pick<Media, 'id' | 'photoCoordinates'>>({
+    collection: 'media',
+    where: { id: { in: [...placedMediaIds] }, type: { equals: 'photo' }, familyAssetKey: { exists: true } },
+    select: { id: true, photoCoordinates: true },
+    limit: placedMediaIds.length,
+    pagination: false,
+  })
+
+  const points: NonNullable<TravelMemoryGallery['photoPoints']> = {}
+  for (const { id, photoCoordinates } of docs) {
+    if (isStoredPhotoCoordinates(photoCoordinates) && photoCoordinates.memoryId === memory.id) {
+      points[id] = { crs: 'WGS84', latitude: photoCoordinates.latitude, longitude: photoCoordinates.longitude }
+    }
+  }
+  return points
 }

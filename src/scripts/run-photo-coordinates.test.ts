@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
-import type { PayloadRequest } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 
+import type { User } from '../payload/payload-types'
+import { readFamilyGalleryPhotoPoints } from '../lib/data/family-photo-coordinates'
 import { Media } from '../payload/collections/Media'
 import { manifestHash } from './run-contract.mjs'
 import { runApprovedPhotoCoordinates } from './run-photo-coordinates'
@@ -64,6 +66,36 @@ test('coordinates require Family access to the published private owner and a cur
   assert.deepEqual(await filter({ data: { altText: 'synthetic', photoCoordinates: point } } as never), {
     altText: 'synthetic',
   })
+})
+
+test('projects gallery points only for placed photos of the visible private Memory', async () => {
+  let rawReads = 0
+  const payload = {
+    db: { find: async (input: { where: unknown; limit: number }) => {
+      rawReads += 1
+      assert.deepEqual(input.where, { id: { in: [1, 2, 3] }, type: { equals: 'photo' }, familyAssetKey: { exists: true } })
+      assert.equal(input.limit, 3)
+      return { docs: [
+        { id: 1, photoCoordinates: point },
+        { id: 2, photoCoordinates: { ...point, memoryId: memoryId + 1 } },
+        { id: 3, photoCoordinates: null },
+      ] }
+    } },
+  } as unknown as Payload
+  const family = { collection: 'users', role: 'family' } as User
+  const memory = { id: memoryId, isPrivate: true, _status: 'published' } as const
+  const ids = [1, 2, 3]
+
+  assert.equal(await readFamilyGalleryPhotoPoints(payload, null, memory, ids), undefined)
+  assert.equal(await readFamilyGalleryPhotoPoints(payload, { ...family, role: 'admin' }, memory, ids), undefined)
+  assert.equal(await readFamilyGalleryPhotoPoints(payload, family, { ...memory, isPrivate: false }, ids), undefined)
+  assert.equal(await readFamilyGalleryPhotoPoints(payload, family, { ...memory, _status: 'draft' }, ids), undefined)
+  assert.deepEqual(await readFamilyGalleryPhotoPoints(payload, family, memory, []), {})
+  assert.equal(rawReads, 0)
+  assert.deepEqual(await readFamilyGalleryPhotoPoints(payload, family, memory, ids), {
+    1: { crs: 'WGS84', latitude: point.latitude, longitude: point.longitude },
+  })
+  assert.equal(rawReads, 1)
 })
 
 async function fixture(options: { drift?: boolean; badReadback?: boolean; badApproval?: boolean;
