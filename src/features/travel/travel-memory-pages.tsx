@@ -16,6 +16,7 @@ import type { TravelAtlasEntry } from '@/lib/travel-atlas'
 import { cn } from '@/lib/utils'
 import { toSafeYouTubeExternalUrl, toYouTubeEmbedUrl } from './youtube'
 import { TravelGalleryExplorer } from './travel-gallery-explorer'
+import { TravelMomentAnchor } from './travel-moment-anchor'
 import { SourceBody } from './travel-source-sections'
 
 type OverviewRenderer = ComponentType<{ memory: TravelMemoryOverview }>
@@ -53,7 +54,7 @@ export function TravelMemoryOverviewPage({ memory }: { memory: TravelMemoryOverv
 
 export function TravelMemoryDayPage({ view }: { view: TravelMemoryDayView }) {
   const Renderer = rendererRegistry[view.memory.presentationStyle].Day
-  return <Renderer view={view} />
+  return <><TravelMomentAnchor /><Renderer view={view} /></>
 }
 
 export function TravelMemoryGalleryPage({ gallery }: { gallery: TravelMemoryGallery }) {
@@ -643,7 +644,7 @@ function EditorialDay({ view }: { view: TravelMemoryDayView }) {
             const placements = moment.placements ?? []
 
             return (
-              <section className="grid gap-7" id={`moment-${moment.momentKey}`} key={moment.momentKey}>
+              <section className="grid scroll-mt-24 gap-7" id={`moment-${moment.momentKey}`} key={moment.momentKey}>
                 <header className="grid gap-4 border-t border-[#cfc2ae] pt-5 md:grid-cols-[7rem_1fr]">
                   <p className="font-mono text-sm tabular-nums text-[#a34031]">{moment.time || '—'}</p>
                   <div>

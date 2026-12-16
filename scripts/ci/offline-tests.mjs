@@ -21,6 +21,7 @@ const files = [
   'src/features/travel/travel-detail-page.test.tsx',
   'src/features/travel/travel-index-page.test.tsx',
   'src/features/travel/travel-memory-pages.test.tsx',
+  'src/features/travel/travel-moment-anchor.test.tsx',
   'src/features/travel/youtube.test.ts',
   'src/lib/data/auth-session.test.ts',
   'src/lib/data/family-media-response.test.ts',
