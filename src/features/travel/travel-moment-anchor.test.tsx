@@ -64,11 +64,20 @@ test('anchor, scroll, next day, back restores the reading position', async () =>
     await act(async () => root.render(<TravelMomentAnchor />))
     return root
   }
+  const replace = window.history.replaceState.bind(window.history)
+  let writes = 0
+  window.history.replaceState = (...args) => { writes++; return replace(...args) }
   let root = await mount()
   assert.equal(anchors, 1, 'new anchor navigation scrolls')
+  for (let i = 0; i < 500; i++) {
+    position = i
+    window.dispatchEvent(new window.Event('scroll'))
+  }
+  assert.equal(writes, 1, 'continuous scrolling does not write history')
   position = 1400
-  window.dispatchEvent(new window.Event('scroll'))
+  window.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
   await act(async () => root.unmount())
+  window.history.replaceState = replace
   window.history.pushState({}, '', '/day-02')
   position = 0
   const back = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }))
@@ -86,6 +95,49 @@ test('anchor, scroll, next day, back restores the reading position', async () =>
   window.history.pushState({}, '', '/day-01#moment-first')
   root = await mount()
   assert.equal(anchors, 2, 'a fresh navigation to the same anchor scrolls')
+  await act(async () => root.unmount())
+  target.remove()
+  container.remove()
+})
+
+
+test('a rejected history marker does not throw or override browser restoration', async () => {
+  window.history.replaceState({}, '', '/day-03#moment-limited')
+  const target = document.createElement('section')
+  target.id = 'moment-limited'
+  let anchors = 0
+  target.scrollIntoView = () => { anchors++ }
+  document.body.append(target)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const replace = window.history.replaceState.bind(window.history)
+  window.history.replaceState = () => { throw new DOMException('rate limited', 'SecurityError') }
+  const root = createRoot(container as unknown as HTMLElement)
+  await act(async () => root.render(<TravelMomentAnchor />))
+  for (let i = 0; i < 200; i++) window.dispatchEvent(new window.Event('scroll'))
+  assert.equal(anchors, 1)
+  assert.deepEqual(window.history.state, {})
+  await act(async () => root.unmount())
+  window.history.replaceState = replace
+  target.remove()
+  container.remove()
+})
+
+test('a history marker without an in-memory position leaves restoration to the browser', async () => {
+  window.history.replaceState({ travelMomentAnchor: { entry: '/day-04#moment-reload', key: 'expired' } }, '', '/day-04#moment-reload')
+  const target = document.createElement('section')
+  target.id = 'moment-reload'
+  let anchors = 0
+  let restores = 0
+  target.scrollIntoView = () => { anchors++ }
+  window.scrollTo = () => { restores++ }
+  document.body.append(target)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container as unknown as HTMLElement)
+  await act(async () => root.render(<TravelMomentAnchor />))
+  assert.equal(anchors, 0)
+  assert.equal(restores, 0)
   await act(async () => root.unmount())
   target.remove()
   container.remove()
