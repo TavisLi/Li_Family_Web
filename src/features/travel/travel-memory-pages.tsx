@@ -881,8 +881,7 @@ function DayLogistics({
   )
 }
 
-function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
-  const visual = styleProfile('editorial-journal')
+function GalleryExplorer({ gallery, children }: { gallery: TravelMemoryGallery; children: React.ReactNode }) {
   const entries: TravelAtlasEntry<null>[] = []
   const cards: Record<string, React.ReactNode> = {}
   for (const item of gallery.items) {
@@ -898,14 +897,21 @@ function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
           <GalleryPhoto className="aspect-square rounded-none" fallbackLabel={title} fit="cover" media={item.media} sizes="96px" tone="travel" />
         </div>
         <figcaption>
-          <p className="font-serif text-base leading-snug text-[#29251f]">{title}</p>
-          <p className="mt-1 font-mono text-xs text-[#a34031]">DAY {item.day}{item.time ? ` · ${item.time}` : ''}</p>
-          {item.caption && <p className="mt-1 line-clamp-2 text-sm text-[#625a50]">{item.caption}</p>}
-          {item.dayKey && item.momentKey && <Link className="mt-2 inline-flex text-xs font-semibold text-[#a34031] underline underline-offset-4" href={`/travel/${gallery.memory.slug}/day/${item.dayKey}#moment-${item.momentKey}`}>回到每日故事</Link>}
+          <p className={cn("font-serif text-base leading-snug", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-white" : "text-[#29251f]")}>{title}</p>
+          <p className={cn("mt-1 font-mono text-xs", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-[#ddae73]" : "text-[#a34031]")}>DAY {item.day}{item.time ? ` · ${item.time}` : ''}</p>
+          {item.caption && <p className={cn("mt-1 line-clamp-2 text-sm", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-white/70" : "text-[#625a50]")}>{item.caption}</p>}
+          {item.dayKey && item.momentKey && <Link className={cn("mt-2 inline-flex text-xs font-semibold underline underline-offset-4", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-[#ddae73]" : "text-[#a34031]")} href={`/travel/${gallery.memory.slug}/day/${item.dayKey}#moment-${item.momentKey}`}>回到每日故事</Link>}
         </figcaption>
       </figure>
     )
   }
+  return gallery.photoPoints
+    ? <TravelGalleryExplorer entries={entries} cards={cards} style={gallery.memory.presentationStyle}>{children}</TravelGalleryExplorer>
+    : children
+}
+
+function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
+  const visual = styleProfile('editorial-journal')
   const photos = gallery.items.length ? (
     <div className={cn('grid gap-y-12', gallery.photoPoints ? 'gap-x-6 sm:grid-cols-2' : 'mt-16 gap-x-10 gap-y-16 md:grid-cols-2')}>
       {gallery.items.map((item, index) => (
@@ -934,9 +940,7 @@ function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
           <p className="max-w-sm text-sm leading-7 text-[#625a50]">依日期、類型與地點閱讀照片及影片；每日影像仍保留返回故事的位置。</p>
         </header>
         <GalleryFilters gallery={gallery} visual={visual} />
-        {gallery.photoPoints ? (
-          <TravelGalleryExplorer entries={entries} cards={cards}>{photos}</TravelGalleryExplorer>
-        ) : photos}
+        <GalleryExplorer gallery={gallery}>{photos}</GalleryExplorer>
         <GalleryPagination gallery={gallery} visual={visual} />
       </div>
     </main>
@@ -957,8 +961,9 @@ function CinematicGallery({ gallery }: { gallery: TravelMemoryGallery }) {
           <p className="max-w-xs text-sm leading-7 text-white/45">依時間碼回看旅程，也能從每格畫面回到當日場景。</p>
         </header>
         <GalleryFilters gallery={gallery} visual={visual} />
+        <GalleryExplorer gallery={gallery}>
         {gallery.items.length ? (
-          <div className="mt-12 grid gap-px bg-white/10 md:grid-cols-2">
+          <div className={cn("grid gap-px bg-white/10 md:grid-cols-2", !gallery.photoPoints && "mt-12")}>
             {gallery.items.map((item) => (
               <figure className="bg-[#0d1211] p-3" key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
                 {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="aspect-video rounded-none border-0" fallbackLabel={item.caption || item.media.altText} fit="cover" media={item.media} sizes="(min-width: 768px) 50vw, 100vw" tone="travel" />}
@@ -973,6 +978,7 @@ function CinematicGallery({ gallery }: { gallery: TravelMemoryGallery }) {
             ))}
           </div>
         ) : <EmptyState text="這個篩選條件尚未有已發布照片或影片。" visual={visual} />}
+        </GalleryExplorer>
         <GalleryPagination gallery={gallery} visual={visual} />
       </div>
     </main>
@@ -991,8 +997,9 @@ function ScrapbookGallery({ gallery }: { gallery: TravelMemoryGallery }) {
           <p className="mt-5 max-w-2xl font-serif text-xl italic leading-8 text-[#76664f]">日期、地點，以及每張照片背面會寫下的那句話。</p>
         </header>
         <GalleryFilters gallery={gallery} visual={visual} />
+        <GalleryExplorer gallery={gallery}>
         {gallery.items.length ? (
-          <div className="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+          <div className={cn("grid gap-8 sm:grid-cols-2", gallery.photoPoints ? "lg:grid-cols-2" : "mt-14 lg:grid-cols-3")}>
             {gallery.items.map((item, index) => (
               <figure className={cn('bg-[#fffaf0] p-3 pb-8 shadow-[5px_8px_0_rgba(98,75,43,0.14)]', scrapbookTilt('family-scrapbook', index))} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
                 {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="rounded-none border-0" fallbackLabel={item.caption || item.media.altText} layout="intrinsic" media={item.media} sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw" tone="travel" />}
@@ -1005,6 +1012,7 @@ function ScrapbookGallery({ gallery }: { gallery: TravelMemoryGallery }) {
             ))}
           </div>
         ) : <EmptyState text="這個篩選條件尚未有已發布照片或影片。" visual={visual} />}
+        </GalleryExplorer>
         <GalleryPagination gallery={gallery} visual={visual} />
       </div>
     </main>
