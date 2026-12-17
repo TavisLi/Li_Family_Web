@@ -252,8 +252,6 @@ export async function getTravelMemoryGalleryBySlug(
         ...userReq(context.user),
       })
       const gallery = toTravelMemoryGallery(context.memory, days.docs, filters)
-      if (gallery.memory.presentationStyle !== 'editorial-journal') return gallery
-
       const publishedDayKeys = new Set(days.docs.filter(day => day._status === 'published').map(day => day.dayKey))
       const placedMediaIds = gallery.items.flatMap(item =>
         item.type === 'photo' && item.media.familyAssetKey && item.dayKey && publishedDayKeys.has(item.dayKey)

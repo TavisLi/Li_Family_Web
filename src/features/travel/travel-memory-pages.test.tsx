@@ -433,6 +433,21 @@ for (const style of styles) {
   assert.doesNotMatch(fallback, /(?:src|srcSet)="\/api\/family-media\/813\//)
 }
 
+for (const style of styles) {
+  const mappedGallery = {
+    ...gallery,
+    memory: { ...overview(style), isPrivate: true },
+    photoPoints: { [photo.id]: { crs: 'WGS84' as const, latitude: 18, longitude: 109 } },
+  }
+  const html = renderToStaticMarkup(<TravelMemoryGalleryPage gallery={mappedGallery} />)
+  assert.match(html, /相簿檢視/)
+  assert.match(html, /照片地圖/)
+  assert.match(html, /本頁 · 1 張有位置的照片/)
+  assert.match(html, /href="\/travel\/201307-hainan\/day\/day-03#moment-nanshan-sea-guanyin"/)
+  const empty = renderToStaticMarkup(<TravelMemoryGalleryPage gallery={{ ...mappedGallery, items: [], photoPoints: {} }} />)
+  assert.match(empty, /這一頁沒有附位置的照片/)
+}
+
 for (const [slug, style] of [
   ['201307-hainan', 'family-scrapbook'],
   ['202308-east-australia', 'cinematic-timeline'],
@@ -449,8 +464,8 @@ for (const [slug, style] of [
 
 for (const [style, layout, landmark, structure] of [
   ['editorial-journal', 'editorial-gallery', '視覺檔案', /md:grid-cols-2[\s\S]*sm:grid-cols-\[7rem_1fr\]/],
-  ['cinematic-timeline', 'cinematic-gallery', 'Contact sheet', /bg-white\/10 md:grid-cols-2[\s\S]*aspect-video/],
-  ['family-scrapbook', 'scrapbook-gallery', '照片信封', /照片背面[\s\S]*sm:grid-cols-2 lg:grid-cols-3/],
+  ['cinematic-timeline', 'cinematic-gallery', 'Contact sheet', /bg-white\/10[\s\S]*md:grid-cols-2[\s\S]*aspect-video/],
+  ['family-scrapbook', 'scrapbook-gallery', '照片信封', /照片背面[\s\S]*sm:grid-cols-2[\s\S]*lg:grid-cols-3/],
 ] as const) {
   const html = renderToStaticMarkup(
     <TravelMemoryGalleryPage gallery={{ ...gallery, memory: overview(style) }} />,

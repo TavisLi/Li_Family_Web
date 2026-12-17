@@ -219,9 +219,9 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
   return (
     <section aria-label="旅行地圖與地點清單" className={gallery ? 'space-y-3' : 'grid gap-5 motion-reduce:[&_button]:transition-none lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]'}>
       <div className="space-y-3">
-      {gallery && <div className="flex items-baseline justify-between gap-2 border-b border-[#cfc2ae] pb-2">
-        <h2 className="font-serif text-xl text-[#29251f]">照片地圖</h2>
-        <p className="text-xs text-[#625a50]">本頁 · {projection.markers.length} 張有位置的照片</p>
+      {gallery && <div className="flex items-baseline justify-between gap-2 border-b border-[#cfc2ae] pb-2 [.gallery-cinematic_&]:border-white/20">
+        <h2 className="font-serif text-xl text-[#29251f] [.gallery-cinematic_&]:text-white">照片地圖</h2>
+        <p className="text-xs text-[#625a50] [.gallery-cinematic_&]:text-white/70">本頁 · {projection.markers.length} 張有位置的照片</p>
       </div>}
       <div className="relative" hidden={gallery && state.status !== 'ready' && state.status !== 'loading'}>
       <div ref={mapContainer} role="region" aria-label="互動地圖" className={gallery
@@ -229,10 +229,10 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         : 'relative h-64 overflow-hidden rounded-xl border bg-muted sm:h-80 lg:h-[32rem]'} />
       {!gallery && chosenEntry && <div role="group" aria-label="地點詳情" className="absolute bottom-3 left-3 right-3 z-10 flex items-center justify-between gap-3 rounded-lg border bg-white p-3 shadow-lg sm:right-auto sm:max-w-sm"><p className="font-medium">{chosenEntry.title}</p><Button type="button" variant="outline" aria-label="關閉地點詳情" className="min-h-11" onClick={() => { setSelectedId(null); selectionOrigin.current?.focus() }}>關閉</Button></div>}
       </div>
-      <p role="status" aria-live="polite" className={gallery && state.status === 'ready' ? 'sr-only' : 'text-sm text-muted-foreground'}>
+      <p role="status" aria-live="polite" className={gallery && state.status === 'ready' ? 'sr-only' : 'text-sm text-muted-foreground [.gallery-cinematic_&]:text-white/70'}>
         {gallery && state.status === 'empty' ? '這一頁沒有附位置的照片。' : status}
       </p>
-      {(!gallery || state.status === 'ready') && <p className="text-xs text-[#625a50]">
+      {(!gallery || state.status === 'ready') && <p className="text-xs text-[#625a50] [.gallery-cinematic_&]:text-white/70">
         Natural Earth 1:110m 陸地輪廓{gallery ? ' · 點選標記看照片' : ' · 公共領域；地點為合成示意。'}
       </p>}
       {!gallery && state.status === 'ready' && (
@@ -267,9 +267,9 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         )}
       </div>
       {gallery && chosenEntry && (
-        <div ref={photoCard} role="group" aria-label="標記照片" aria-live="polite" className="relative border-y border-[#cfc2ae] py-3 pr-11">
+        <div ref={photoCard} role="group" aria-label="標記照片" aria-live="polite" className="relative border-y border-[#cfc2ae] py-3 pr-11 [.gallery-cinematic_&]:border-white/20">
           {renderDetail?.(chosenEntry)}
-          <Button type="button" variant="ghost" className="absolute right-0 top-1 size-11" aria-label="關閉標記照片" onClick={clearSelection}>×</Button>
+          <Button type="button" variant="ghost" className="absolute right-0 top-1 size-11 [.gallery-cinematic_&]:text-white [.gallery-cinematic_&]:hover:bg-white/10" aria-label="關閉標記照片" onClick={clearSelection}>×</Button>
         </div>
       )}
       <ul ref={listRef} hidden={gallery && state.status !== 'unavailable'} aria-label="地點清單" tabIndex={-1} className="space-y-2">
