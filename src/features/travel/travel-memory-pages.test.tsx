@@ -576,3 +576,15 @@ function overview(style: TravelMemoryPresentationStyle): TravelMemoryOverview {
     })),
   }
 }
+
+for (const style of styles) {
+  const story = renderToStaticMarkup(<TravelMemoryDayPage view={{ ...dayView, memory: overview(style) }} />)
+  const href = story.match(/href="([^" ]+)"[^>]*>在相簿中查看/)?.[1]?.replaceAll('&amp;', '&')
+  assert.ok(href, `${style}: photo links to album`)
+  const url = new URL(href, 'https://example.test')
+  assert.equal(url.searchParams.get('day'), day.dayKey)
+  assert.equal(url.searchParams.get('moment'), 'nanshan-sea-guanyin')
+  assert.equal(url.searchParams.get('placement'), 'guanyin-photo')
+  const html = renderToStaticMarkup(<TravelMemoryGalleryPage gallery={{ ...gallery, memory: overview(style) }} />)
+  assert.ok(html.includes(`id="${decodeURIComponent(url.hash.slice(1))}"`), `${style}: target anchor exists`)
+}
