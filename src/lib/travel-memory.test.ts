@@ -202,3 +202,21 @@ const unsafeVideos = toTravelMemoryGallery({ ...memory, externalVideos: [
 assert.equal(unsafeVideos.totalItems, 0, 'unsafe or missing videos do not create gallery frames')
 
 console.log('travel memory domain tests passed')
+
+// Explicit placement links retain the requested caption while ordinary albums remain deduplicated.
+const targetDays: TravelMemoryDay[] = [{ ...days[0], moments: [
+  { momentKey: 'first', title: 'First', placements: [{ placementKey: 'other', type: 'photo', media: selectedHeroMedia }] },
+  { momentKey: 'second', title: 'Second', placements: [
+    { placementKey: 'original', type: 'photo', media, caption: 'first caption' },
+    { placementKey: 'reused', type: 'photo', media, caption: 'second caption' },
+  ] },
+] }]
+const target = { dayKey: 'day-03', momentKey: 'second', placementKey: 'reused' }
+const linked = toTravelMemoryGallery(memory, targetDays, { dayKey: 'day-03', target, pageSize: 1 })
+assert.equal(linked.page, 2)
+assert.equal(linked.totalItems, 2)
+assert.equal(linked.items[0]?.caption, 'second caption')
+assert.equal(toTravelMemoryGallery(memory, targetDays, { page: 2, pageSize: 1 }).items[0]?.caption, 'first caption')
+const missing = toTravelMemoryGallery(memory, targetDays, { target: { ...target, placementKey: 'missing' }, pageSize: 1 })
+assert.equal(missing.page, 1)
+assert.equal(toTravelMemoryGallery(memory, [], { target }).items.length, 0, 'unavailable days cannot resolve targets')

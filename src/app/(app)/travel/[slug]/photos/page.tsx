@@ -16,7 +16,7 @@ type TravelPhotosPageProps = {
   params: Promise<{
     slug: string
   }>
-  searchParams: Promise<{ day?: string; location?: string; type?: string; page?: string }>
+  searchParams: Promise<{ day?: string; location?: string; type?: string; page?: string; moment?: string; placement?: string }>
 }
 
 export async function generateMetadata({ params }: TravelPhotosPageProps): Promise<Metadata> {
@@ -55,10 +55,11 @@ export default async function TravelPhotosPage({ params, searchParams }: TravelP
   }
 
   if (project.kind === 'memory' && travelMemoryMultipageEnabled()) {
-    const { day, location, type, page } = await searchParams
+    const { day, location, type, page, moment, placement } = await searchParams
     const parsedPage = Number.parseInt(page ?? '1', 10)
     const gallery = await getTravelMemoryGalleryBySlug(slug, {
       dayKey: day,
+      target: day && moment && placement ? { dayKey: day, momentKey: moment, placementKey: placement } : undefined,
       location,
       type,
       page: Number.isFinite(parsedPage) ? parsedPage : 1,

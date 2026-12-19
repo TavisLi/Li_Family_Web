@@ -658,7 +658,7 @@ function EditorialDay({ view }: { view: TravelMemoryDayView }) {
                 </header>
                 <div className={cn('grid gap-7', placements.length > 1 && (index % 2 ? 'md:grid-cols-[0.8fr_1.2fr]' : 'md:grid-cols-[1.15fr_0.85fr]'))}>
                   {placements.map((placement, placementIndex) => (
-                    <MemoryPlacement key={placement.placementKey} placement={placement} priority={index === 0 && placementIndex === 0} style="editorial-journal" visual={visual} />
+                    <MemoryPlacement albumHref={placementAlbumHref(view.memory.slug, view.day.dayKey, moment.momentKey, placement)} key={placement.placementKey} placement={placement} priority={index === 0 && placementIndex === 0} style="editorial-journal" visual={visual} />
                   ))}
                 </div>
               </section>
@@ -746,7 +746,7 @@ function CinematicDay({ view }: { view: TravelMemoryDayView }) {
               </header>
               <div className="grid gap-8">
                 {(moment.placements ?? []).map((placement) => (
-                  <MemoryPlacement key={placement.placementKey} placement={placement} style="cinematic-timeline" visual={visual} />
+                  <MemoryPlacement albumHref={placementAlbumHref(view.memory.slug, view.day.dayKey, moment.momentKey, placement)} key={placement.placementKey} placement={placement} style="cinematic-timeline" visual={visual} />
                 ))}
               </div>
             </section>
@@ -824,7 +824,7 @@ function ScrapbookDay({ view }: { view: TravelMemoryDayView }) {
               </div>
               <div className={cn('grid gap-7', index % 2 === 1 && 'md:order-1')}>
                 {(moment.placements ?? []).map((placement, placementIndex) => (
-                  <MemoryPlacement key={placement.placementKey} placement={placement} priority={index === 0 && placementIndex === 0} style="family-scrapbook" visual={visual} />
+                  <MemoryPlacement albumHref={placementAlbumHref(view.memory.slug, view.day.dayKey, moment.momentKey, placement)} key={placement.placementKey} placement={placement} priority={index === 0 && placementIndex === 0} style="family-scrapbook" visual={visual} />
                 ))}
                 {!(moment.placements ?? []).length ? (
                   <div className="min-h-24 border-t border-[#7a6749]/25 pt-4 font-serif text-lg italic text-[#80715c]">
@@ -915,7 +915,7 @@ function EditorialGallery({ gallery }: { gallery: TravelMemoryGallery }) {
   const photos = gallery.items.length ? (
     <div className={cn('grid gap-y-12', gallery.photoPoints ? 'gap-x-6 sm:grid-cols-2' : 'mt-16 gap-x-10 gap-y-16 md:grid-cols-2')}>
       {gallery.items.map((item, index) => (
-        <figure className={cn(index % 3 === 1 && (gallery.photoPoints ? 'sm:mt-10' : 'md:mt-20'))} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
+        <figure id={item.dayKey && item.momentKey ? placementAnchor(item.dayKey, item.momentKey, item.placementKey) : undefined} className={cn("scroll-mt-24", index % 3 === 1 && (gallery.photoPoints ? 'sm:mt-10' : 'md:mt-20'))} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
           {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="rounded-none border border-[#cfc2ae]" fallbackLabel={item.caption || item.media.altText} layout="intrinsic" media={item.media} sizes={gallery.photoPoints ? "(min-width: 1024px) 28vw, (min-width: 640px) 50vw, 100vw" : "(min-width: 768px) 50vw, 100vw"} tone="travel" />}
           <figcaption className={cn('mt-4 grid gap-2 border-t border-[#cfc2ae] pt-4', gallery.photoPoints ? 'xl:grid-cols-[5.5rem_1fr]' : 'sm:grid-cols-[7rem_1fr]')}>
             <p className="font-mono text-xs tabular-nums text-[#a34031]">{item.unclassified ? (item.type === 'youtube' ? '全旅程影片' : 'ARCHIVE') : `DAY ${item.day}${item.time ? ` · ${item.time}` : ''}`}</p>
@@ -965,7 +965,7 @@ function CinematicGallery({ gallery }: { gallery: TravelMemoryGallery }) {
         {gallery.items.length ? (
           <div className={cn("grid gap-px bg-white/10 md:grid-cols-2", !gallery.photoPoints && "mt-12")}>
             {gallery.items.map((item) => (
-              <figure className="bg-[#0d1211] p-3" key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
+              <figure id={item.dayKey && item.momentKey ? placementAnchor(item.dayKey, item.momentKey, item.placementKey) : undefined} className="scroll-mt-24 bg-[#0d1211] p-3" key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
                 {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="aspect-video rounded-none border-0" fallbackLabel={item.caption || item.media.altText} fit="cover" media={item.media} sizes="(min-width: 768px) 50vw, 100vw" tone="travel" />}
                 <figcaption className="grid grid-cols-[5rem_1fr] gap-4 px-1 py-4">
                   <p className="font-mono text-xs tabular-nums text-[#ddae73]">{item.unclassified ? (item.type === 'youtube' ? '全旅程影片' : 'ARCHIVE') : `${String(item.day).padStart(2, '0')}:${item.time || '—'}`}</p>
@@ -1001,7 +1001,7 @@ function ScrapbookGallery({ gallery }: { gallery: TravelMemoryGallery }) {
         {gallery.items.length ? (
           <div className={cn("grid gap-8 sm:grid-cols-2", gallery.photoPoints ? "lg:grid-cols-2" : "mt-14 lg:grid-cols-3")}>
             {gallery.items.map((item, index) => (
-              <figure className={cn('bg-[#fffaf0] p-3 pb-8 shadow-[5px_8px_0_rgba(98,75,43,0.14)]', scrapbookTilt('family-scrapbook', index))} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
+              <figure id={item.dayKey && item.momentKey ? placementAnchor(item.dayKey, item.momentKey, item.placementKey) : undefined} className={cn('scroll-mt-24 bg-[#fffaf0] p-3 pb-8 shadow-[5px_8px_0_rgba(98,75,43,0.14)]', scrapbookTilt('family-scrapbook', index))} key={`${item.dayKey}:${item.momentKey}:${item.placementKey}`}>
                 {item.type === 'youtube' ? <GalleryVideo item={item} visual={visual} /> : <GalleryPhoto className="rounded-none border-0" fallbackLabel={item.caption || item.media.altText} layout="intrinsic" media={item.media} sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw" tone="travel" />}
                 <figcaption className="px-3 pt-5">
                   <p className="font-serif text-lg italic leading-7 text-[#695b47]">{item.caption || (item.type === 'youtube' ? '影片沒有附上文字。' : '照片背面沒有留下文字。')}</p>
@@ -1044,7 +1044,17 @@ function GalleryPhoto({ media, ...imageProps }: GalleryPhotoProps) {
 type VisualProfile = ReturnType<typeof styleProfile>
 type Placement = NonNullable<NonNullable<TravelMemoryDay['moments']>[number]['placements']>[number]
 
-function MemoryPlacement({ placement, priority = false, style, visual }: { placement: Placement; priority?: boolean; style: TravelMemoryPresentationStyle; visual: VisualProfile }) {
+function placementAnchor(dayKey: string, momentKey: string, placementKey: string) {
+  return `photo-${encodeURIComponent(JSON.stringify([dayKey, momentKey, placementKey]))}`
+}
+
+function placementAlbumHref(slug: string, dayKey: string, momentKey: string, placement: Placement) {
+  if (placement.type !== 'photo' || !placement.media || typeof placement.media !== 'object') return undefined
+  const query = new URLSearchParams({ day: dayKey, moment: momentKey, placement: placement.placementKey })
+  return `/travel/${slug}/photos?${query}#${encodeURIComponent(placementAnchor(dayKey, momentKey, placement.placementKey))}`
+}
+
+function MemoryPlacement({ placement, albumHref, priority = false, style, visual }: { placement: Placement; albumHref?: string; priority?: boolean; style: TravelMemoryPresentationStyle; visual: VisualProfile }) {
   if (placement.type === 'photo') {
     return (
       <figure className={cn('overflow-hidden p-3', visual.card, style === 'family-scrapbook' && 'rotate-[-1deg]')}>
@@ -1068,6 +1078,7 @@ function MemoryPlacement({ placement, priority = false, style, visual }: { place
             <figcaption className={cn('px-2 pb-1 pt-4 text-sm leading-6', visual.copy)}>{placement.caption}</figcaption>
           )
         ) : null}
+        {albumHref ? <Link className={cn('mt-3 inline-flex min-h-11 items-center px-2 text-xs font-semibold underline underline-offset-4', visual.accent)} href={albumHref}>在相簿中查看</Link> : null}
       </figure>
     )
   }

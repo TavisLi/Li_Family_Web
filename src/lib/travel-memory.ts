@@ -117,6 +117,7 @@ export type TravelMemoryGalleryFilters = {
   type?: string | null
   page?: number
   pageSize?: number
+  target?: { dayKey: string; momentKey: string; placementKey: string }
 }
 
 export function resolveTravelMemoryPresentationStyle(
@@ -257,10 +258,17 @@ export function toTravelMemoryGallery(
     const identity = galleryItemIdentity(item)
     if (!uniqueItems.has(identity)) uniqueItems.set(identity, item)
   }
+  const target = filters.target && classifiedItems.find((item) =>
+    item.type === 'photo' && item.dayKey === filters.target?.dayKey &&
+    item.momentKey === filters.target?.momentKey && item.placementKey === filters.target?.placementKey,
+  )
+  // Replace only the representative of this asset, preserving ordinary ordering and deduplication.
+  if (target && matchingItems.includes(target)) uniqueItems.set(galleryItemIdentity(target), target)
   const filteredItems = [...uniqueItems.values()]
   const pageSize = Math.min(Math.max(filters.pageSize ?? 24, 1), 60)
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize))
-  const page = Math.min(Math.max(filters.page ?? 1, 1), totalPages)
+  const targetIndex = target ? filteredItems.indexOf(target) : -1
+  const page = targetIndex >= 0 ? Math.floor(targetIndex / pageSize) + 1 : Math.min(Math.max(filters.page ?? 1, 1), totalPages)
   const offset = (page - 1) * pageSize
 
   return {
