@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { authorizeFamilyPhotoImport } from './family-photo-import-access'
 import { importHash, importPhotoBinding, verifyImportPhoto, type ImportObjects } from './family-photo-import-roster'
 import { familyPhotoObjectKey, familyPhotoVariants } from '@/payload/family-media'
+import { familyPhotoImportReadbackContext } from '@/payload/access/family-media-read'
 import type { getPrivateFamilyPhoto } from './family-r2'
 import type { getPayloadClient } from './payload'
 import type { Media } from '@/payload/payload-types'
@@ -100,6 +101,7 @@ export function familyPhotoImportHandlers(
       locale: 'zh-TW', fallbackLocale: false,
       where: { familyAssetKey: { equals: key }, ...(id === null ? {} : { id: { equals: Number(id) } }) },
       select: grant.role === 'family' ? mediaFields : {},
+      ...(grant.role === 'family' ? { context: familyPhotoImportReadbackContext(Number(id), key) } : {}),
     })
     if (rows.hasNextPage || rows.docs.length > 1) return response({ error: 'Import conflict' }, 409)
     return grant.role === 'family' ? (rows.docs[0] ? response(rows.docs[0]) : denied()) :
