@@ -6,6 +6,7 @@ import sharp from 'sharp'
 import { getPayload } from 'payload'
 import { postgresAdapter } from '@payloadcms/db-postgres'
 import { familyMediaResponse } from '../lib/data/family-media-response.ts'
+import { familyPhotoImportReadbackContext } from '../payload/access/family-media-read.ts'
 import { up as addLegacyObjectKey } from '../migrations/20260926_020144_issue140_media_object_key.ts'
 import { up, down } from '../migrations/20261120_112809_family_media_key.ts'
 import { familyPhotoIntakeAdapter, prepareFamilyPhoto, runFamilyPhotoIntake } from './travel-memory-family-photo-intake.mjs'
@@ -61,7 +62,12 @@ try {
     const bucket='disposable-family'
     const guard=()=>{}
     const storageConfig={maxAttempts:async()=>1}
-    const adapter=await familyPhotoIntakeAdapter({bucket,payload,readPayload,guard,actors,
+    // Model the separately authorised import endpoint using the independent local reader.
+    const approvedReader = { async findByID(options) {
+      assert.equal(options.familyAssetKey, key)
+      return readPayload.findByID({ ...options, context: familyPhotoImportReadbackContext(options.id, options.familyAssetKey) })
+    } }
+    const adapter=await familyPhotoIntakeAdapter({bucket,payload,readPayload:approvedReader,guard,actors,
       writeStorage:{config:storageConfig,async send(command,{abortSignal}) {
         assert.equal(command.constructor.name,'PutObjectCommand')
         abortSignal.throwIfAborted()
@@ -129,9 +135,8 @@ try {
     const anon = await payload.find({collection:'media',overrideAccess:false,depth:0})
     assert.deepEqual(anon.docs.map(item=>item.id),[publicPhoto.id])
     assert.equal(await payload.findByID({collection:'media',id:saved.id,overrideAccess:false,disableErrors:true}),null)
-    const family = async id => payload.findByID({collection:'media',id,overrideAccess:false,depth:0,req:{user}})
-    assert.equal((await family(saved.id)).url,`/api/family-media/${saved.id}/original`)
-    assert.equal((await family(saved.id)).altText,'Private fixture')
+    const family = async id => payload.findByID({collection:'media',id,overrideAccess:false,disableErrors:true,depth:0,req:{user:actors.reader}})
+    assert.equal(await family(saved.id), null)
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     try {
       const observations = await observeFamilyMedia({ entries: [
@@ -155,6 +160,16 @@ try {
     await assert.rejects(payload.update({collection:'media',id:saved.id,data:{familyAssetKey:null}}),/cannot be changed/)
     await assert.rejects(down(migration),/Family Media access boundary still in use/)
     assert.equal((await client.query('SELECT family_asset_key FROM media WHERE id=$1',[saved.id])).rows[0].family_asset_key,key)
+    const draftOwner = await payload.create({collection:'travel-memories',data:{title:'Synthetic draft',slug:'family-media-draft',startDate:'2028-01-01',endDate:'2028-01-02',isPrivate:true,_status:'draft',galleryImages:[saved.id]}})
+    assert(draftOwner.id)
+    assert.equal(await family(saved.id), null)
+    const deniedFile = await familyMediaResponse({id:String(saved.id),variant:'original',canReadFamily:true,
+      findFamilyKey:async id=>(await family(id))?.familyAssetKey,getPrivatePhoto:async()=>assert.fail('unauthorised storage access')})
+    assert.equal(deniedFile.status,404)
+    assert.equal((await payload.findByID({collection:'media',id:saved.id,overrideAccess:false,user:actors.writer})).id,saved.id)
+    const owner = await payload.create({collection:'travel-memories',data:{title:'Synthetic owner',slug:'family-media-owner',startDate:'2028-01-01',endDate:'2028-01-02',isPrivate:true,_status:'published'}})
+    await payload.create({collection:'travel-memory-days',data:{memory:owner.id,day:1,dayKey:'day-01',title:'Synthetic day',_status:'published',moments:[{momentKey:'fixture',title:'Synthetic moment',placements:[{placementKey:'fixture-photo',type:'photo',media:saved.id}]}]}})
+    assert.equal((await family(saved.id)).altText,'Private fixture')
     const familyResponse=await familyMediaResponse({id:String(saved.id),variant:'original',canReadFamily:true,
       findFamilyKey:async id=>(await family(id)).familyAssetKey,
       getPrivatePhoto:async objectKey=>{

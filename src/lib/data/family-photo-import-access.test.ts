@@ -47,6 +47,7 @@ test('disabled, changed, expired and malformed grants fail admission', () => {
 
 test('the form-free HTTP path stops out-of-roster writes and resumes with independent readback', async () => {
   const { familyPhotoImportHandlers } = await import('./family-photo-import-http')
+  const { readMediaAccess } = await import('@/payload/access/family-media-read')
   const active = JSON.stringify({ ...grant, startsAt: Date.now() - 1000, expiresAt: Date.now() + 6 * importDayMs })
   const requests: { role: string; action: string }[] = []
   let stored: { id: number; familyAssetKey: string } | undefined
@@ -58,11 +59,16 @@ test('the form-free HTTP path stops out-of-roster writes and resumes with indepe
       stored = { id: 4, familyAssetKey: options.data.familyAssetKey }
       return stored
     },
-    async find(options: { where: unknown; req: { user: { role: string } }; overrideAccess: boolean }) {
+    async find(options: { where: unknown; req: { user: { role: string } }; overrideAccess: boolean; context?: unknown }) {
       assert.equal(options.overrideAccess, false)
       requests.push({ role: options.req.user.role, action: 'find' })
       const id = options.req.user.role === 'family' ? { id: { equals: 4 } } : {}
       assert.deepEqual(options.where, { familyAssetKey: { equals: key }, ...id })
+      if (options.req.user.role === 'family') {
+        const req = { user: { ...options.req.user, collection: 'users' }, context: options.context }
+        assert.deepEqual(await readMediaAccess({ req: req as Parameters<typeof readMediaAccess>[0]['req'] }),
+          { and: [{ id: { equals: 4 } }, { familyAssetKey: { equals: key } }] })
+      }
       return { docs: stored ? [stored] : [], hasNextPage: false }
     },
   })
