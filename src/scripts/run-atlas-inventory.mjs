@@ -72,19 +72,21 @@ function guardRows(envelope) {
   return rows
 }
 
-async function readInventory({ config, verifyPeer, authorize, expectedCatalog, enrolledBinding, observe = false }) {
+async function readInventory({ config, verifyPeer, authorize, expectedCatalog, enrolledBinding, observe = false, metadata = false, fixtureLimits = null }) {
   const binding = await atlasInventoryBinding()
   if (enrolledBinding) assert.deepEqual(binding, enrolledBinding, 'BUNDLE_DRIFT')
-  const bytes = await readFile(new URL(sqlFile, root))
-  check(sha(bytes) === binding.files[sqlFile], 'SQL_DRIFT')
+  const activeLimits = metadata ? { queryBudget: 6, roundTripBudget: 6, rowCap: fixtureLimits?.rowCap ?? 24, responseByteCap: fixtureLimits?.responseByteCap ?? 262144, elapsedMs: 25000 } : limits
+  const metadataPath = fixtureLimits?.logicalCapTest ? 'src/scripts/fixtures/atlas-metadata-low-cap.sql' : 'src/scripts/atlas-metadata-read.sql'
+  const bytes = await readFile(new URL(metadata ? metadataPath : sqlFile, root))
+  check(metadata ? sha(bytes) === (fixtureLimits?.logicalCapTest ? '0d924ab77d996da9d342bee6403dfb8e9fd2bc6d03e46578bf7ec98dad4ad891' : '4cf0d27d80c065ec46cd0ba6ab181c75b75413e14ba4083eea62563c0ebb4c4e') : sha(bytes) === binding.files[sqlFile], 'SQL_DRIFT')
   const steps = bytes.toString('utf8').split(/;\n/).filter(Boolean).map(sql => sql + ';')
-  check(steps.length === limits.queryBudget, 'SQL_SHAPE')
+  check(steps.length === activeLimits.queryBudget, 'SQL_SHAPE')
 
-  const deadline = performance.now() + limits.elapsedMs
+  const deadline = performance.now() + activeLimits.elapsedMs
   const socket = new class extends MetadataSocket {
     ref() { this.raw.ref(); return this }
     unref() { this.raw.unref(); return this }
-  }(limits.responseByteCap)
+  }(activeLimits.responseByteCap)
   const client = new Client({ ...config, options: startup, stream: () => socket })
   const counters = { queries: 0, roundTrips: 0, responseBytes: 0 }
   let step = 0, wireFailure = false, warning = false, dispatchedBegin = false
@@ -96,14 +98,14 @@ async function readInventory({ config, verifyPeer, authorize, expectedCatalog, e
     authorize()
     check(!wireFailure && !warning && deadline - performance.now() > 5000, 'GUARD_OR_DEADLINE')
   }
-  const io = createIssue134PostgresIo({ Client, counters, limits, guard, getStage: () => String(step),
+  const io = createIssue134PostgresIo({ Client, counters, limits: activeLimits, guard, getStage: () => String(step),
     recoveryReserve: { queries: 1, roundTrips: 1 },
     recoveryGuard: () => check(!wireFailure && performance.now() < deadline, 'ROLLBACK_TRANSPORT'),
     beforeQuery(actual, query) {
       check(actual === client && (typeof query === 'string' ? query : query.text) === steps[step], 'SQL_ORDER_DRIFT')
     },
   })
-  const timer = setTimeout(() => socket.destroy(), limits.elapsedMs)
+  const timer = setTimeout(() => socket.destroy(), activeLimits.elapsedMs)
   try {
     guard()
     await client.connect()
@@ -112,16 +114,39 @@ async function readInventory({ config, verifyPeer, authorize, expectedCatalog, e
     dispatchedBegin = true
     await client.query(steps[step])
     check(io.clientState(client).status === 'T', 'BEGIN_UNVERIFIED')
-    const session = (await client.query(steps[++step])).rows
-    check(session.length === 1 && String(session[0].pg_version).startsWith('17') &&
-      JSON.stringify(session[0].geo_audiences) === '["family","public"]' &&
-      JSON.stringify(session[0].locales) === '["zh-TW","en"]', 'ROLE_OR_SESSION_DRIFT')
-    snapshot = session[0]
-    catalog = guardCatalog((await client.query(steps[++step])).rows)
-    check(observe || catalog === expectedCatalog, 'CATALOG_FINGERPRINT_DRIFT')
-    const result = (await client.query(steps[++step])).rows
-    check(result.length === 1, 'INVENTORY_RESPONSE_SHAPE')
-    inventory = guardRows(result[0])
+    if (metadata) {
+      const session = (await client.query(steps[++step])).rows
+      check(session.length === 1 && session[0].database === 'postgres' &&
+        session[0].login_role === 'atlas_metadata_reader' && session[0].effective_role === 'atlas_metadata_reader' &&
+        session[0].read_only === 'on' && session[0].isolation === 'repeatable read' &&
+        !session[0].rolsuper && !session[0].rolbypassrls && !session[0].rolinherit &&
+        !session[0].rolcreatedb && !session[0].rolcreaterole && !session[0].rolreplication &&
+        session[0].rolcanlogin && Number(session[0].memberships) === 0 &&
+        session[0].rolvaliduntil && Date.parse(session[0].rolvaliduntil) > Date.now() + activeLimits.elapsedMs,
+      'ROLE_OR_SESSION_DRIFT')
+      snapshot = session[0]
+      const envelope = (await client.query(steps[++step])).rows
+      check(envelope.length === 1 && Number(envelope[0].row_count) === 24 &&
+        envelope[0].over_cap === false && Array.isArray(envelope[0].relations) &&
+        envelope[0].relations.length === 24, 'CATALOG_LOGICAL_CAP')
+      const relations = envelope[0].relations
+      const collision = (await client.query(steps[++step])).rows
+      check(collision.length === 1, 'COLLISION_SHAPE')
+      const markers = (await client.query(steps[++step])).rows
+      check(markers.length === 2, 'MARKER_SHAPE')
+      catalog = { relations, collision, markers }
+    } else {
+      const session = (await client.query(steps[++step])).rows
+      check(session.length === 1 && String(session[0].pg_version).startsWith('17') &&
+        JSON.stringify(session[0].geo_audiences) === '["family","public"]' &&
+        JSON.stringify(session[0].locales) === '["zh-TW","en"]', 'ROLE_OR_SESSION_DRIFT')
+      snapshot = session[0]
+      catalog = guardCatalog((await client.query(steps[++step])).rows)
+      check(observe || catalog === expectedCatalog, 'CATALOG_FINGERPRINT_DRIFT')
+      const result = (await client.query(steps[++step])).rows
+      check(result.length === 1, 'INVENTORY_RESPONSE_SHAPE')
+      inventory = guardRows(result[0])
+    }
     guard()
     status = 'PASS'
     code = 'VERIFIED'
@@ -154,6 +179,19 @@ async function readInventory({ config, verifyPeer, authorize, expectedCatalog, e
   }
   return { status, code, rollback, catalog, snapshot, binding, roundTrips: counters.roundTrips, inboundBytes: socket.received,
     ...(status === 'PASS' ? { inventory } : {}) }
+}
+
+export async function readAtlasMetadataFixture(config, authorize = () => {}, fixtureLimits = null) {
+  assert.equal(config.database, 'postgres')
+  assert.equal(config.user, 'atlas_metadata_reader')
+  assert.ok(config.host === '127.0.0.1' && config.ssl?.rejectUnauthorized === true && Buffer.isBuffer(config.ssl.ca))
+  if (fixtureLimits) {
+    assert.deepEqual(Object.keys(fixtureLimits).sort(), fixtureLimits.logicalCapTest === true ? ['logicalCapTest', 'responseByteCap', 'rowCap'] : ['responseByteCap', 'rowCap'])
+    assert(Number.isSafeInteger(fixtureLimits.rowCap) && fixtureLimits.rowCap >= 1 && fixtureLimits.rowCap <= 24)
+    assert(Number.isSafeInteger(fixtureLimits.responseByteCap) && fixtureLimits.responseByteCap >= 1024 && fixtureLimits.responseByteCap <= 262144)
+  }
+  return readInventory({ config, authorize, metadata: true, fixtureLimits,
+    verifyPeer: client => selectTlsPeerEvidence(client, config.host) })
 }
 
 export async function readAtlasFixture(config, controls = {}) {
@@ -209,7 +247,8 @@ async function production(planPath, approvalPath, approvedSha, caPath, destinati
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     const [command, ...args] = process.argv.slice(2)
-    if (command === '--binding' && args.length === 0) console.log(JSON.stringify(await atlasInventoryBinding()))
+    if (command === '--metadata-production') check(false, 'METADATA_PRODUCTION_ADMISSION_UNVERIFIED')
+    else if (command === '--binding' && args.length === 0) console.log(JSON.stringify(await atlasInventoryBinding()))
     else if (command === '--production' && args.length === 5) await production(...args)
     else check(false, 'ENTRY_ARGUMENTS')
   } catch (error) {
