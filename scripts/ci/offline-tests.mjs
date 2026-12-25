@@ -36,6 +36,7 @@ const files = [
   'src/lib/travel-memory.test.ts',
   'src/lib/travel-runtime.test.ts',
   'src/payload/access/is-admin.test.ts',
+  'src/payload/access/family-media-read.test.ts',
   'src/payload/collections/travel-collections.test.ts',
   'src/payload/collections/travel-memory-keys.test.ts',
   'src/payload/collections/travel-geo.test.ts',

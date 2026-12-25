@@ -2,6 +2,7 @@ import type { CollectionConfig, TextFieldSingleValidation } from 'payload'
 
 import { readFamilyPhotoCoordinates } from '../../lib/data/family-photo-coordinates'
 import { canManageContent } from '../access/is-admin'
+import { readMediaAccess } from '../access/family-media-read'
 import { isFamilyAssetKey, photoSizes, projectFamilyMediaUrls, protectFamilyMediaStorage } from '../family-media'
 
 const youtubeUrlPattern =
@@ -26,7 +27,7 @@ export const Media: CollectionConfig = {
   },
   access: {
     create: ({ req }) => canManageContent({ user: req.user }),
-    read: ({ req }) => req.user ? true : { familyAssetKey: { exists: false } },
+    read: readMediaAccess,
     update: ({ req }) => canManageContent({ user: req.user }),
     delete: ({ req }) => canManageContent({ user: req.user }),
   },
