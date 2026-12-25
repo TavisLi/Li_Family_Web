@@ -8,8 +8,8 @@ import { MetadataSocket } from './family-photo-metadata-socket.mjs'
 import { assertSelectClientConfig, selectConnectionConfig, selectTlsPeerEvidence } from './family-photo-select-tls.mjs'
 import { createIssue134PostgresIo } from './issue134-transaction-io.mjs'
 import { reviewDataApi } from './review-data-api-observation.mjs'
-
-const { Client } = createRequire(import.meta.resolve('@payloadcms/db-postgres'))('pg')
+import { metadataAdmission, claimMetadataAttempt, assessMetadataCatalog, metadataProject, metadataRole,
+  metadataLimits, metadataSqlFile, metadataSqlSha256 } from './atlas-metadata-admission.mjs'
 const sha = value => createHash('sha256').update(value).digest('hex')
 const root = new URL('../../', import.meta.url)
 const role = 'atlas_inventory_reader'
@@ -26,9 +26,15 @@ export const limits = Object.freeze({ queryBudget: 5, roundTripBudget: 5, rowCap
   logicalRows: 768, inventoryBytes: 180224, elapsedMs: 25000 })
 const startup = '-c default_transaction_read_only=on -c search_path=pg_catalog -c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=5000 -c transaction_timeout=20000'
 
-export async function atlasInventoryBinding() {
-  return { node: process.version, files: Object.fromEntries(await Promise.all(boundFiles.map(async file =>
+async function bindFiles(files) {
+  return { node: process.version, files: Object.fromEntries(await Promise.all(files.map(async file =>
     [file, sha(await readFile(new URL(file, root)))]))) }
+}
+
+export async function atlasInventoryBinding() { return bindFiles(boundFiles) }
+export async function atlasMetadataBinding() {
+  return bindFiles([metadataSqlFile, 'src/scripts/atlas-metadata-admission.mjs',
+    ...boundFiles.filter(file => file !== sqlFile && file !== 'src/scripts/atlas-inventory-provision.sql')])
 }
 
 function check(condition, code) {
@@ -72,16 +78,19 @@ function guardRows(envelope) {
   return rows
 }
 
-async function readInventory({ config, verifyPeer, authorize, expectedCatalog, enrolledBinding, observe = false, metadata = false, fixtureLimits = null }) {
-  const binding = await atlasInventoryBinding()
+async function readInventory({ config, verifyPeer, verifyConfig = () => {}, authorize, expectedCatalog, enrolledBinding,
+  observe = false, metadata = false, fixtureLimits = null, metadataRoleValidUntil = null }) {
+  const binding = await (metadata ? atlasMetadataBinding() : atlasInventoryBinding())
   if (enrolledBinding) assert.deepEqual(binding, enrolledBinding, 'BUNDLE_DRIFT')
-  const activeLimits = metadata ? { queryBudget: 6, roundTripBudget: 6, rowCap: fixtureLimits?.rowCap ?? 24, responseByteCap: fixtureLimits?.responseByteCap ?? 262144, elapsedMs: 25000 } : limits
-  const metadataPath = fixtureLimits?.logicalCapTest ? 'src/scripts/fixtures/atlas-metadata-low-cap.sql' : 'src/scripts/atlas-metadata-read.sql'
+  const activeLimits = metadata ? { ...metadataLimits, rowCap: fixtureLimits?.rowCap ?? metadataLimits.rowCap,
+    responseByteCap: fixtureLimits?.responseByteCap ?? metadataLimits.responseByteCap } : limits
+  const metadataPath = fixtureLimits?.logicalCapTest ? 'src/scripts/fixtures/atlas-metadata-low-cap.sql' : metadataSqlFile
   const bytes = await readFile(new URL(metadata ? metadataPath : sqlFile, root))
-  check(metadata ? sha(bytes) === (fixtureLimits?.logicalCapTest ? '0d924ab77d996da9d342bee6403dfb8e9fd2bc6d03e46578bf7ec98dad4ad891' : '4cf0d27d80c065ec46cd0ba6ab181c75b75413e14ba4083eea62563c0ebb4c4e') : sha(bytes) === binding.files[sqlFile], 'SQL_DRIFT')
+  check(metadata ? sha(bytes) === (fixtureLimits?.logicalCapTest ? '0d924ab77d996da9d342bee6403dfb8e9fd2bc6d03e46578bf7ec98dad4ad891' : metadataSqlSha256) : sha(bytes) === binding.files[sqlFile], 'SQL_DRIFT')
   const steps = bytes.toString('utf8').split(/;\n/).filter(Boolean).map(sql => sql + ';')
   check(steps.length === activeLimits.queryBudget, 'SQL_SHAPE')
 
+  const { Client } = createRequire(import.meta.resolve('@payloadcms/db-postgres'))('pg')
   const deadline = performance.now() + activeLimits.elapsedMs
   const socket = new class extends MetadataSocket {
     ref() { this.raw.ref(); return this }
@@ -108,6 +117,7 @@ async function readInventory({ config, verifyPeer, authorize, expectedCatalog, e
   const timer = setTimeout(() => socket.destroy(), activeLimits.elapsedMs)
   try {
     guard()
+    verifyConfig(client)
     await client.connect()
     verifyPeer(client)
     guard()
@@ -117,18 +127,20 @@ async function readInventory({ config, verifyPeer, authorize, expectedCatalog, e
     if (metadata) {
       const session = (await client.query(steps[++step])).rows
       check(session.length === 1 && session[0].database === 'postgres' &&
-        session[0].login_role === 'atlas_metadata_reader' && session[0].effective_role === 'atlas_metadata_reader' &&
+        session[0].login_role === metadataRole && session[0].effective_role === metadataRole &&
         session[0].read_only === 'on' && session[0].isolation === 'repeatable read' &&
-        !session[0].rolsuper && !session[0].rolbypassrls && !session[0].rolinherit &&
-        !session[0].rolcreatedb && !session[0].rolcreaterole && !session[0].rolreplication &&
-        session[0].rolcanlogin && Number(session[0].memberships) === 0 &&
-        session[0].rolvaliduntil && Date.parse(session[0].rolvaliduntil) > Date.now() + activeLimits.elapsedMs,
+        session[0].rolsuper === false && session[0].rolbypassrls === false && session[0].rolinherit === false &&
+        session[0].rolcreatedb === false && session[0].rolcreaterole === false && session[0].rolreplication === false &&
+        session[0].rolcanlogin === true && ['0', 0].includes(session[0].memberships) &&
+        session[0].rolvaliduntil && Date.parse(session[0].rolvaliduntil) > Date.now() + activeLimits.elapsedMs &&
+        (metadataRoleValidUntil === null || Date.parse(session[0].rolvaliduntil) === metadataRoleValidUntil),
       'ROLE_OR_SESSION_DRIFT')
       snapshot = session[0]
       const envelope = (await client.query(steps[++step])).rows
       check(envelope.length === 1 && Number(envelope[0].row_count) === 24 &&
         envelope[0].over_cap === false && Array.isArray(envelope[0].relations) &&
-        envelope[0].relations.length === 24, 'CATALOG_LOGICAL_CAP')
+        envelope[0].relations.length === 24 &&
+        Buffer.byteLength(JSON.stringify(envelope[0].relations)) <= metadataLimits.logicalCatalogBytes, 'CATALOG_LOGICAL_CAP')
       const relations = envelope[0].relations
       const collision = (await client.query(steps[++step])).rows
       check(collision.length === 1, 'COLLISION_SHAPE')
@@ -244,10 +256,63 @@ async function production(planPath, approvalPath, approvedSha, caPath, destinati
   if (result.status !== 'PASS') process.exitCode = 1
 }
 
+
+// Separate approval, role, binding, command, receipt and credential handoff.
+// No metadata result is a clearance to provision or run the inventory.
+async function metadataProduction(planPath, approvalPath, approvedSha, caPath, destination) {
+  const [planBytes, approvalBytes, ca] = await Promise.all([readFile(planPath), readFile(approvalPath), readFile(caPath)])
+  const { plan, approval, authorize, roleValidUntil } = metadataAdmission({ planBytes, approvalBytes, approvedSha, ca, destination,
+    binding: await atlasMetadataBinding() })
+  const uri = process.env.ATLAS_METADATA_READER_URI
+  check(typeof uri === 'string' && uri.length > 0, 'METADATA_READER_HANDOFF_MISSING')
+  const config = selectConnectionConfig(uri, { bytes: ca, servername: new URL(uri).hostname })
+  check(config.user === metadataRole + '.' + metadataProject && config.port === 5432 &&
+    config.host === plan.poolerHostname, 'METADATA_READER_ENDPOINT_SCOPE')
+  authorize()
+  await claimMetadataAttempt(destination, approvedSha)
+  const startedAt = new Date().toISOString()
+  let result, peer
+  try {
+    result = await readInventory({ config, enrolledBinding: plan.binding, authorize, metadata: true,
+      metadataRoleValidUntil: roleValidUntil, verifyConfig: client => {
+        assertSelectClientConfig(client, config)
+        check(client.connectionParameters.options === startup, 'METADATA_STARTUP_OPTIONS_DRIFT')
+      }, verifyPeer: client => {
+        assertSelectClientConfig(client, config)
+        peer = selectTlsPeerEvidence(client, config.host)
+      } })
+    const queryStatus = result.status
+    const precheck = queryStatus === 'PASS' && result.rollback === 'CONFIRMED' ? assessMetadataCatalog(result.catalog) :
+      { status: 'UNKNOWN', code: 'METADATA_PRECHECK_NOT_VERIFIED', formalInventoryReadiness: 'UNKNOWN' }
+    result = { ...result, queryStatus, precheck, ...(queryStatus === 'PASS' ?
+      { status: precheck.status, code: precheck.code } : {}) }
+  } catch {
+    result = { status: 'UNKNOWN', code: 'METADATA_EXECUTION_UNVERIFIED', rollback: 'UNKNOWN',
+      precheck: { status: 'UNKNOWN', formalInventoryReadiness: 'UNKNOWN' } }
+  }
+  result.audit = { startedAt, completedAt: new Date().toISOString(), target: plan.target, role: plan.role,
+    action: approval.action, poolerHostname: plan.poolerHostname, approvalSha256: approvedSha, planSha256: approval.planSha256,
+    humanDecision: approval.humanDecision, sqlSha256: plan.sqlSha256, limits: metadataLimits,
+    roleEvidenceSha256: plan.roleEvidence.sourceSha256, dataApiEvidenceSha256: plan.dataApi.sourceSha256,
+    peer: peer ?? 'UNKNOWN' }
+  // The one-attempt marker remains even if saving the final receipt fails.
+  try {
+    await writeFile(destination, JSON.stringify(result) + '\n', { flag: 'wx', mode: 0o600 })
+  } catch {
+    console.error(JSON.stringify({ status: 'UNKNOWN', code: 'METADATA_RECEIPT_UNVERIFIED' }))
+    process.exitCode = 1
+    return
+  }
+  console.log(JSON.stringify({ status: result.status, code: result.code, rollback: result.rollback,
+    formalInventoryReadiness: 'UNKNOWN' }))
+  if (result.status !== 'PASS') process.exitCode = 1
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     const [command, ...args] = process.argv.slice(2)
-    if (command === '--metadata-production') check(false, 'METADATA_PRODUCTION_ADMISSION_UNVERIFIED')
+    if (command === '--metadata-production' && args.length === 5) await metadataProduction(...args)
+    else if (command === '--metadata-binding' && args.length === 0) console.log(JSON.stringify(await atlasMetadataBinding()))
     else if (command === '--binding' && args.length === 0) console.log(JSON.stringify(await atlasInventoryBinding()))
     else if (command === '--production' && args.length === 5) await production(...args)
     else check(false, 'ENTRY_ARGUMENTS')
