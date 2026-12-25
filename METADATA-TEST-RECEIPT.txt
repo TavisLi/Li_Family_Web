@@ -1,0 +1,5 @@
+Fixed Production SQL SHA256 4cf0d27d80c065ec46cd0ba6ab181c75b75413e14ba4083eea62563c0ebb4c4e.
+Synthetic low-cap SQL SHA256 0d924ab77d996da9d342bee6403dfb8e9fd2bc6d03e46578bf7ec98dad4ad891. Sole difference: both 8192 literals are 1024.
+Synthetic low logical cap through fixture profile: BLOCK CATALOG_LOGICAL_CAP, ROLLBACK CONFIRMED, 4 roundtrips; test PASS.
+The original SQL 8192-byte overflow was not triggered. Prior raw wire test ended UNKNOWN, not rollback PASS.
+Production connections: 0. Metadata Production admission remains disabled.
