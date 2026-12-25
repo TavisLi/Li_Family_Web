@@ -107,6 +107,7 @@ const files = [
   'src/scripts/travel-memory-family-photo-handoff.test.mjs',
   'src/scripts/family-photo-database-credential.test.mjs',
   'src/scripts/family-photo-select-transport.test.mjs',
+  'src/scripts/atlas-metadata-admission.test.mjs',
   'src/scripts/travel-memory-family-photo-packet.test.mjs',
   'src/scripts/family-photo-keychain-handoff.test.mjs',
   'src/scripts/family-photo-handoff-evidence.test.mjs',
