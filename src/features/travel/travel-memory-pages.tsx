@@ -882,21 +882,20 @@ function DayLogistics({
 }
 
 function GalleryExplorer({ gallery, children }: { gallery: TravelMemoryGallery; children: React.ReactNode }) {
-  const entries: TravelAtlasEntry<null>[] = []
+  const entries: TravelAtlasEntry<{ day: number | null; time?: string | null }>[] = []
   const cards: Record<string, React.ReactNode> = {}
   for (const item of gallery.items) {
     if (item.type !== 'photo') continue
     const coordinate = gallery.photoPoints?.[item.media.id]
-    if (!coordinate) continue
     const id = String(item.media.id)
     const title = item.location || item.media.altText
-    entries.push({ id, title, coordinate, item: null })
+    entries.push({ id, title, coordinate, item: { day: item.day ?? null, time: item.time } })
     cards[id] = (
-      <figure className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-4">
-        <div>
-          <GalleryPhoto className="aspect-square rounded-none" fallbackLabel={title} fit="cover" media={item.media} sizes="96px" tone="travel" />
+      <figure className={cn("grid gap-3", gallery.memory.presentationStyle === "family-scrapbook" && "border border-[#d3b993] bg-[#fffaf0] p-2 pb-4 shadow-sm")}>
+        <div className={cn("min-w-0", gallery.memory.presentationStyle === "cinematic-timeline" ? "border-b border-white/15" : "border-b border-[#cfc2ae]")}>
+          <GalleryPhoto className={gallery.memory.presentationStyle === "cinematic-timeline" ? "aspect-video rounded-none" : "aspect-[4/3] rounded-none"} fallbackLabel={title} fit="contain" media={item.media} sizes="(min-width: 1024px) 33vw, 90vw" tone="travel" />
         </div>
-        <figcaption>
+        <figcaption className={gallery.memory.presentationStyle === "family-scrapbook" ? "px-2 font-serif" : undefined}>
           <p className={cn("font-serif text-base leading-snug", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-white" : "text-[#29251f]")}>{title}</p>
           <p className={cn("mt-1 font-mono text-xs", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-[#ddae73]" : "text-[#a34031]")}>DAY {item.day}{item.time ? ` · ${item.time}` : ''}</p>
           {item.caption && <p className={cn("mt-1 line-clamp-2 text-sm", gallery.memory.presentationStyle === "cinematic-timeline" ? "text-white/70" : "text-[#625a50]")}>{item.caption}</p>}
@@ -1121,24 +1120,34 @@ function GalleryVideo({ item, visual }: { item: Extract<TravelMemoryGalleryItem,
 }
 
 function GalleryFilters({ gallery, visual }: { gallery: TravelMemoryGallery; visual: VisualProfile }) {
+  const selectedDayIndex = gallery.memory.days.findIndex(day => day.dayKey === gallery.selectedDayKey)
+  const previousDay = selectedDayIndex > 0 ? gallery.memory.days[selectedDayIndex - 1] : null
+  const nextDay = selectedDayIndex >= 0 ? gallery.memory.days[selectedDayIndex + 1] : null
   return (
     <div className="mt-8 grid gap-3 [&_a:focus-visible]:outline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4">
       <nav className="flex flex-wrap gap-2" aria-label="按類型篩選媒體">
         {([{ type: null, label: '全部' }, { type: 'photo', label: '照片' }, { type: 'youtube', label: '影片' }] as const).map(({ type, label }) => (
-          <Link aria-current={gallery.selectedType === type ? 'page' : undefined} className={cn('px-3 py-2 text-sm font-semibold transition active:translate-y-px', gallery.selectedType === type ? visual.button : visual.card)} href={galleryHref(gallery, { type, page: 1 })} key={type ?? 'all'}>{label}</Link>
+          <Link aria-current={gallery.selectedType === type ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedType === type ? visual.button : visual.card)} href={galleryHref(gallery, { type, page: 1 })} key={type ?? 'all'}>{label}</Link>
         ))}
       </nav>
-      <nav className="flex flex-wrap gap-2" aria-label="按日期篩選媒體">
-        <Link aria-current={gallery.selectedDayKey === null ? 'page' : undefined} className={cn('px-3 py-2 text-sm font-semibold transition active:translate-y-px', gallery.selectedDayKey === null ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: null, page: 1 })}>所有日期</Link>
+      <nav className={cn("border-y py-3", visual.border)} aria-label="按日期篩選媒體">
+        {selectedDayIndex >= 0 && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          {previousDay ? <Link className={cn('inline-flex min-h-11 items-center px-3 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { dayKey: previousDay.dayKey, page: 1 })}>‹ 上一日</Link> : <span />}
+          <span className={cn('min-w-0 text-sm font-semibold', visual.title)}>{gallery.memory.days[selectedDayIndex].title}</span>
+          {nextDay ? <Link className={cn('inline-flex min-h-11 items-center px-3 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { dayKey: nextDay.dayKey, page: 1 })}>下一日 ›</Link> : <span />}
+        </div>}
+        <div className="flex flex-wrap gap-2">
+        <Link aria-current={gallery.selectedDayKey === null ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedDayKey === null ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: null, page: 1 })}>所有日期</Link>
         {gallery.memory.days.map((day) => (
-          <Link aria-current={gallery.selectedDayKey === day.dayKey ? 'page' : undefined} className={cn('px-3 py-2 text-sm font-semibold transition active:translate-y-px', gallery.selectedDayKey === day.dayKey ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: day.dayKey, page: 1 })} key={day.dayKey}>Day {day.day}</Link>
+          <Link aria-current={gallery.selectedDayKey === day.dayKey ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedDayKey === day.dayKey ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: day.dayKey, page: 1 })} key={day.dayKey}><span className="font-mono">Day {day.day}{day.date ? ` · ${day.date.slice(5, 10).replace("-", "/")}` : ""}</span></Link>
         ))}
+        </div>
       </nav>
       {gallery.locations.length ? (
         <nav className="flex flex-wrap gap-2" aria-label="按地點篩選媒體">
-          <Link aria-current={gallery.selectedLocation === null ? 'page' : undefined} className={cn('px-3 py-2 text-sm font-semibold transition active:translate-y-px', gallery.selectedLocation === null ? visual.button : visual.card)} href={galleryHref(gallery, { location: null, page: 1 })}>所有地點</Link>
+          <Link aria-current={gallery.selectedLocation === null ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedLocation === null ? visual.button : visual.card)} href={galleryHref(gallery, { location: null, page: 1 })}>所有地點</Link>
           {gallery.locations.map((location) => (
-            <Link aria-current={gallery.selectedLocation === location ? 'page' : undefined} className={cn('px-3 py-2 text-sm font-semibold transition active:translate-y-px', gallery.selectedLocation === location ? visual.button : visual.card)} href={galleryHref(gallery, { location, page: 1 })} key={location}>{location}</Link>
+            <Link aria-current={gallery.selectedLocation === location ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedLocation === location ? visual.button : visual.card)} href={galleryHref(gallery, { location, page: 1 })} key={location}>{location}</Link>
           ))}
         </nav>
       ) : null}
