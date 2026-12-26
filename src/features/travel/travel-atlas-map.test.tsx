@@ -37,6 +37,7 @@ class FakeMap {
   readonly jumps: unknown[] = []
   readonly zoomActions: string[] = []
   removed = false
+  zoom = 1
 
   constructor(readonly options: { container: HTMLElement; style: unknown; scrollZoom?: boolean; cooperativeGestures?: boolean }) {
     FakeMap.latest = this
@@ -44,8 +45,21 @@ class FakeMap {
 
   on(name: string, handler: () => void) { this.handlers.set(name, handler); return this }
   fire(name: string) { this.handlers.get(name)?.() }
-  jumpTo(options: unknown) { this.jumps.push(options); return this }
-  fitBounds() { return this }
+  jumpTo(options: unknown) {
+    this.jumps.push(options)
+    if (typeof options === 'object' && options && 'zoom' in options && typeof options.zoom === 'number') {
+      this.zoom = options.zoom
+      this.fire('moveend')
+    }
+    return this
+  }
+  fitBounds() { this.zoom = 8; return this }
+  getZoom() { return this.zoom }
+  getContainer() { return this.options.container }
+  project(point: [number, number]) { return { x: 200 + (point[0] - 120) * 100, y: 200 + (point[1] - 23) * 100 } }
+  unproject(point: [number, number]) { return { lng: 120 + (point[0] - 200) / 100, lat: 23 + (point[1] - 200) / 100 } }
+  panTo(options: unknown) { this.jumps.push(options); return this }
+  addControl() { return this }
   zoomIn() { this.zoomActions.push('in'); return this }
   zoomOut() { this.zoomActions.push('out'); return this }
   remove() { this.removed = true }
@@ -66,7 +80,7 @@ class FakeMarker {
 }
 
 let workerUrl = ''
-mock.module('maplibre-gl', { exports: { Map: FakeMap, Marker: FakeMarker, setWorkerUrl: (url: string) => { workerUrl = url } } })
+mock.module('maplibre-gl', { exports: { Map: FakeMap, Marker: FakeMarker, NavigationControl: class {}, setWorkerUrl: (url: string) => { workerUrl = url } } })
 const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 
@@ -252,4 +266,49 @@ test('falls back to the list if marker creation fails during map load', async (t
   assert.equal(map.removed, true)
   assert.match(container.textContent ?? '', /地圖載入失敗/)
   assert.match(container.textContent ?? '', /沒有座標的合成故事/)
+})
+
+test('gallery keeps nearby cluster visual, zooms to the cap and offers photo list without marker image requests', async (t) => {
+  FakeMarker.created = []
+  const container = dom.document.createElement('div')
+  dom.document.body.appendChild(container)
+  const oldWidth = Object.getOwnPropertyDescriptor(dom.HTMLElement.prototype, 'clientWidth')
+  const oldHeight = Object.getOwnPropertyDescriptor(dom.HTMLElement.prototype, 'clientHeight')
+  Object.defineProperty(dom.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
+  Object.defineProperty(dom.HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 500 })
+  const root = createRoot(container as unknown as HTMLElement)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    container.remove()
+    if (oldWidth) Object.defineProperty(dom.HTMLElement.prototype, 'clientWidth', oldWidth)
+    else Reflect.deleteProperty(dom.HTMLElement.prototype, 'clientWidth')
+    if (oldHeight) Object.defineProperty(dom.HTMLElement.prototype, 'clientHeight', oldHeight)
+    else Reflect.deleteProperty(dom.HTMLElement.prototype, 'clientHeight')
+  })
+  const galleryEntries = [
+    entries[0],
+    { id: 'near', title: '附近照片', coordinate: { crs: 'WGS84', longitude: 120.01, latitude: 23 }, item: null },
+    entries[1],
+  ]
+  await act(async () => {
+    root.render(createElement(TravelAtlasMapView, { entries: galleryEntries, layout: 'gallery', galleryStyle: 'cinematic-timeline', renderDetail: entry => createElement('span', {}, entry.title) }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  await act(async () => FakeMap.latest.fire('load'))
+  const marker = () => (container.querySelector('button[aria-label*="附近 2 張"]') as unknown as HTMLButtonElement)
+  assert.ok(marker())
+  assert.equal(marker().querySelector('img'), null)
+  await act(async () => marker().click())
+  assert.equal(FakeMap.latest.getZoom(), 9)
+  await act(async () => marker().click())
+  assert.equal(FakeMap.latest.getZoom(), 10)
+  await act(async () => marker().click())
+  assert.match(container.querySelector('[aria-label="同地點的項目"]')?.textContent ?? '', /群組內 2 張照片/)
+  assert.ok(container.querySelector('[aria-label="標記照片"]'))
+  const noLocation = container.querySelector('button[data-atlas-id="synthetic:without-location"]') as unknown as HTMLButtonElement
+  await act(async () => noLocation.click())
+  assert.equal(noLocation.getAttribute('aria-pressed'), 'true')
+  assert.match(container.querySelector('[aria-label="標記照片"]')?.textContent ?? '', /沒有座標的合成故事/)
+  assert.equal(marker().getAttribute('aria-pressed'), 'false')
 })

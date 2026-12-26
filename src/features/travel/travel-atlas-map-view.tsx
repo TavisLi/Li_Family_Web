@@ -3,6 +3,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Map as MapLibreMap, Marker as MapLibreMarker, GeoJSONSourceSpecification, StyleSpecification } from 'maplibre-gl'
 import land from './atlas/natural-earth-land.json'
+import { clusterGalleryScreenPoints } from './gallery-marker-clusters'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -24,11 +25,12 @@ const LOCAL_GEOGRAPHY_STYLE: StyleSpecification = {
 }
 
 type MarkerButton = { element: HTMLButtonElement; groupId: string; itemIds: readonly string[] }
+type GalleryStyle = 'editorial-journal' | 'cinematic-timeline' | 'family-scrapbook'
 
 function resetMapView(map: MapLibreMap, groups: readonly TravelAtlasMarkerGroup[], maxZoom = 8) {
   const coordinates = groups.map((group) => [group.coordinate.longitude, group.coordinate.latitude] as [number, number])
   if (coordinates.length === 1) {
-    map.jumpTo({ center: coordinates[0], zoom: maxZoom === 8 ? 4 : 12 })
+    map.jumpTo({ center: coordinates[0], zoom: maxZoom === 8 ? 4 : Math.min(8, maxZoom) })
   } else if (coordinates.length > 1) {
     const longitudes = coordinates.map(([longitude]) => longitude)
     const latitudes = coordinates.map(([, latitude]) => latitude)
@@ -37,12 +39,20 @@ function resetMapView(map: MapLibreMap, groups: readonly TravelAtlasMarkerGroup[
 }
 
 /** Entries must already be filtered for the current reader by their owning data layer. */
-export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, tone = 'default', layout = 'atlas' }: { entries: readonly TravelAtlasEntry<T>[]; renderDetail?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderSummary?: (entry: TravelAtlasEntry<T>) => React.ReactNode; tone?: 'default' | 'editorial'; layout?: 'atlas' | 'gallery' }) {
+export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, tone = 'default', layout = 'atlas', galleryStyle = 'editorial-journal' }: { entries: readonly TravelAtlasEntry<T>[]; renderDetail?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderSummary?: (entry: TravelAtlasEntry<T>) => React.ReactNode; tone?: 'default' | 'editorial'; layout?: 'atlas' | 'gallery'; galleryStyle?: GalleryStyle }) {
   const gallery = layout === 'gallery'
-  const maxZoom = gallery ? 15 : 8
+  const maxZoom = gallery ? 10 : 8
+  const cinematic = gallery && galleryStyle === 'cinematic-timeline'
+  const scrapbook = gallery && galleryStyle === 'family-scrapbook'
+  const galleryBorder = cinematic ? 'border-white/20' : 'border-[#cfc2ae]'
+  const galleryText = cinematic ? 'text-white' : 'text-[#29251f]'
+  const galleryMuted = cinematic ? 'text-white/70' : 'text-[#625a50]'
   const projection = useMemo(() => projectTravelAtlasEntries(entries), [entries])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null)
+  const [expandedGalleryIds, setExpandedGalleryIds] = useState<readonly string[]>([])
+  const expandedGalleryRef = useRef(expandedGalleryIds)
+  expandedGalleryRef.current = expandedGalleryIds
   const [availability, setAvailability] = useState<TravelAtlasRendererAvailability>('loading')
   const mapContainer = useRef<HTMLDivElement>(null)
   const photoCard = useRef<HTMLDivElement>(null)
@@ -61,6 +71,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
   useEffect(() => {
     setSelectedId((current) => resolveTravelAtlasSelection(current, projection.listItems.map((item) => item.id)))
     setExpandedGroupId((current) => projection.groups.some((group) => group.id === current) ? current : null)
+    setExpandedGalleryIds([])
   }, [projection])
 
   useEffect(() => {
@@ -69,19 +80,34 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
       marker.element.setAttribute('aria-pressed', String(pressed))
       marker.element.classList.toggle('ring-4', pressed)
       if (marker.itemIds.length > 1) {
-        marker.element.setAttribute('aria-expanded', String(marker.groupId === expandedGroupId))
+        marker.element.setAttribute('aria-expanded', String(gallery ? marker.itemIds.every(id => expandedGalleryIds.includes(id)) : marker.groupId === expandedGroupId))
       }
     }
-  }, [selected, expandedGroupId])
+  }, [selected, expandedGroupId, expandedGalleryIds, gallery])
 
   useEffect(() => {
-    if (gallery && selected !== null) photoCard.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    if (gallery && selected && mapContainer.current?.contains(selectionOrigin.current) &&
+      window.matchMedia('(max-width: 1023px)').matches) {
+      photoCard.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    }
   }, [gallery, selected])
 
   useEffect(() => {
-    if (gallery || state.status !== 'ready' || selected === null) return
+    if (state.status !== 'ready' || selected === null) return
     const marker = projection.markers.find((item) => item.id === selected)
-    if (marker) mapRef.current?.jumpTo({ center: [marker.coordinate.longitude, marker.coordinate.latitude] })
+    const map = mapRef.current
+    if (!marker || !map) return
+    const center: [number, number] = [marker.coordinate.longitude, marker.coordinate.latitude]
+    if (!gallery) {
+      map.jumpTo({ center })
+      return
+    }
+    const point = map.project(center)
+    const container = map.getContainer()
+    // Do not reset the view when moving between nearby photos. Only bring an off-screen point into view.
+    if (point.x < 24 || point.y < 24 || point.x > container.clientWidth - 24 || point.y > container.clientHeight - 24) {
+      map.panTo(center, { duration: 0 })
+    }
   }, [gallery, projection, selected, state.status])
 
   useEffect(() => {
@@ -130,46 +156,106 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         if (!active) return
         setWorkerUrl(new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).toString())
         map = new Map({
-          container, style: LOCAL_GEOGRAPHY_STYLE, center: [0, 0], zoom: 1,
+          container, style: cinematic ? {
+            ...LOCAL_GEOGRAPHY_STYLE,
+            layers: [
+              { id: 'background', type: 'background', paint: { 'background-color': '#152d31' } },
+              { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': '#344741', 'fill-outline-color': '#688078' } },
+            ],
+          } : LOCAL_GEOGRAPHY_STYLE, center: [0, 0], zoom: 1,
           attributionControl: false, scrollZoom: false, cooperativeGestures: true,
-          ...(gallery && { locale: { 'NavigationControl.ZoomIn': '放大地圖', 'NavigationControl.ZoomOut': '縮小地圖' } }),
+          ...(gallery && { maxZoom, locale: { 'NavigationControl.ZoomIn': '放大地圖', 'NavigationControl.ZoomOut': '縮小地圖' } }),
         })
         if (gallery) map.addControl(new NavigationControl({ showCompass: false }))
         mapRef.current = map
         map.on('error', () => fail('provider-error'))
         map.on('webglcontextlost', () => fail('webgl-unsupported'))
-        map.on('load', () => {
+        const renderMarkers = () => {
           if (!active || failed || !map) return
           try {
+            const focused = markerButtons.current.find(button => button.element === document.activeElement)
+            const previousOrigin = markerButtons.current.find(button => button.element === selectionOrigin.current)
+            for (const marker of markers.splice(0)) marker.remove()
+            const groups = gallery
+              ? clusterGalleryScreenPoints(projection.groups.map(group => {
+                const point = map!.project([group.coordinate.longitude, group.coordinate.latitude])
+                return { value: group, x: point.x, y: point.y }
+              }))
+              : projection.groups.map(group => [group])
             const buttons: MarkerButton[] = []
-            for (const group of projection.groups) {
+            for (const cluster of groups) {
+              const group = cluster[0]
+              const itemIds = cluster.flatMap(part => part.markers.map(marker => marker.id))
+              const nearby = cluster.length > 1
+              const groupId = nearby ? JSON.stringify(cluster.map(part => part.id)) : group.id
               const element = document.createElement('button')
-              const itemIds = group.markers.map((marker) => marker.id)
               element.type = 'button'
-              element.className = `flex h-11 w-11 items-center justify-center rounded-full border-2 border-background text-sm font-semibold shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${tone === 'editorial' ? 'bg-[#52675d] text-white ring-[#a34031]/80' : 'bg-primary text-primary-foreground'}`
-              element.textContent = itemIds.length > 1 ? String(itemIds.length) : tone === 'editorial' ? '✦' : '●'
-              element.setAttribute('aria-label', itemIds.length > 1 ? `同地點 ${itemIds.length} 個項目` : `選取 ${group.markers[0].title}`)
+              element.className = gallery
+                ? `group flex h-11 w-11 items-center justify-center rounded-full bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${cinematic ? 'ring-[#ddae73]/80 text-white' : 'ring-[#a34031]/80 text-[#34443d]'}`
+                : `flex h-11 w-11 items-center justify-center rounded-full border-2 border-background text-sm font-semibold shadow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${tone === 'editorial' ? 'bg-[#52675d] text-white ring-[#a34031]/80' : 'bg-primary text-primary-foreground'}`
+              if (gallery) {
+                // Deliberately do not request images for markers. The selected photo uses the existing authorized card.
+                const glyph = document.createElement('span')
+                glyph.className = `flex size-8 items-center justify-center rounded-full border-2 text-xs font-bold shadow group-aria-pressed:size-9 ${cinematic ? 'border-[#ddae73] bg-[#182320] text-[#f9e1bd]' : 'border-[#fffdf9] bg-[#52675d] text-white'}`
+                glyph.textContent = itemIds.length > 1 ? String(itemIds.length) : String(projection.markers.findIndex(marker => marker.id === itemIds[0]) + 1)
+                element.appendChild(glyph)
+              } else {
+                element.textContent = itemIds.length > 1 ? String(itemIds.length) : tone === 'editorial' ? '✦' : '●'
+              }
+              element.setAttribute('aria-label', nearby ? `附近 ${itemIds.length} 張照片，放大或展開` : itemIds.length > 1 ? `同地點 ${itemIds.length} 個項目` : `選取 ${group.markers[0].title}`)
               const pressed = selectedRef.current !== null && itemIds.includes(selectedRef.current)
               element.setAttribute('aria-pressed', String(pressed))
               element.classList.toggle('ring-4', pressed)
               if (itemIds.length > 1) {
-                element.setAttribute('aria-expanded', 'false')
+                element.setAttribute('aria-expanded', String(gallery && itemIds.every(id => expandedGalleryRef.current.includes(id))))
                 element.setAttribute('aria-controls', groupPanelId)
               }
               element.addEventListener('click', () => {
                 selectionOrigin.current = element
                 if (gallery) {
+                  if (nearby && map && map.getZoom() < maxZoom - 0.01) {
+                    // Zoom one step; cluster center is a screen-space illustration, not a new photo location.
+                    const pts = cluster.map(part => map!.project([part.coordinate.longitude, part.coordinate.latitude]))
+                    const center = map.unproject([pts.reduce((sum, p) => sum + p.x, 0) / pts.length, pts.reduce((sum, p) => sum + p.y, 0) / pts.length])
+                    map.jumpTo({ center, zoom: Math.min(maxZoom, map.getZoom() + 1) })
+                    return
+                  }
                   setSelectedId(current => current && itemIds.includes(current) ? current : itemIds[0])
-                  setExpandedGroupId(itemIds.length > 1 ? group.id : null)
+                  setExpandedGalleryIds(itemIds.length > 1 ? itemIds : [])
                 } else if (itemIds.length === 1) setSelectedId(itemIds[0])
                 else setExpandedGroupId((current) => current === group.id ? null : group.id)
               })
-              markers.push(new Marker({ element }).setLngLat([group.coordinate.longitude, group.coordinate.latitude]).addTo(map))
-              buttons.push({ element, groupId: group.id, itemIds })
+              let coordinate: [number, number] = [group.coordinate.longitude, group.coordinate.latitude]
+              if (nearby) {
+                const pts = cluster.map(part => map!.project([part.coordinate.longitude, part.coordinate.latitude]))
+                const center = map.unproject([pts.reduce((sum, p) => sum + p.x, 0) / pts.length, pts.reduce((sum, p) => sum + p.y, 0) / pts.length])
+                coordinate = [center.lng, center.lat]
+              }
+              markers.push(new Marker({ element }).setLngLat(coordinate).addTo(map))
+              buttons.push({ element, groupId, itemIds })
             }
             markerButtons.current = buttons
+            if (previousOrigin) selectionOrigin.current = buttons.find(button => button.itemIds.some(id => previousOrigin.itemIds.includes(id)))?.element ?? listRef.current
+            if (focused) {
+              const replacement = buttons.find(button => button.itemIds.some(id => focused.itemIds.includes(id)))
+              ;(replacement?.element ?? listRef.current)?.focus()
+            }
+          } catch {
+            fail('provider-error')
+          }
+        }
+        map.on('load', () => {
+          if (!active || failed || !map) return
+          try {
             resetMapView(map, projection.groups, maxZoom)
-            setAvailability('ready')
+            renderMarkers()
+            if (!failed && map) {
+              setAvailability('ready')
+              if (gallery) {
+                map.on('moveend', renderMarkers)
+                map.on('resize', renderMarkers)
+              }
+            }
           } catch {
             fail('provider-error')
           }
@@ -201,7 +287,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         target.focus()
       }
     }
-  }, [projection, groupPanelId, tone, gallery, maxZoom])
+  }, [projection, groupPanelId, tone, gallery, maxZoom, cinematic])
 
   const status = state.status === 'loading' ? '地圖載入中' :
     state.status === 'ready' ? '地圖已載入' :
@@ -213,28 +299,33 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
   function clearSelection() {
     setSelectedId(null)
     setExpandedGroupId(null)
-    selectionOrigin.current?.focus()
+    setExpandedGalleryIds([])
+    const origin = selectionOrigin.current?.isConnected ? selectionOrigin.current : listRef.current
+    origin?.focus()
   }
 
-  return (
-    <section aria-label="旅行地圖與地點清單" className={gallery ? 'space-y-3' : 'grid gap-5 motion-reduce:[&_button]:transition-none lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]'}>
-      <div className="space-y-3">
+  const mapPanel = (
+      <div className={`min-w-0 space-y-3 ${scrapbook ? "border border-[#caae88] bg-[#fffaf0] p-3 shadow-[4px_5px_0_rgba(98,75,43,0.14)]" : ""}`}>
+      {gallery && <a href={"#" + groupPanelId + '-list'} className="sr-only focus:not-sr-only focus:inline-flex focus:min-h-11">跳至照片清單</a>}
       {gallery && <div className="flex items-baseline justify-between gap-2 border-b border-[#cfc2ae] pb-2 [.gallery-cinematic_&]:border-white/20">
         <h2 className="font-serif text-xl text-[#29251f] [.gallery-cinematic_&]:text-white">照片地圖</h2>
         <p className="text-xs text-[#625a50] [.gallery-cinematic_&]:text-white/70">本頁 · {projection.markers.length} 張有位置的照片</p>
       </div>}
       <div className="relative" hidden={gallery && state.status !== 'ready' && state.status !== 'loading'}>
       <div ref={mapContainer} role="region" aria-label="互動地圖" className={gallery
-        ? 'relative h-[min(50svh,22rem)] min-h-60 overflow-hidden border border-[#cfc2ae] bg-[#dbe9e9] lg:h-[min(48svh,27rem)]'
+        ? `relative h-[min(54svh,25rem)] min-h-60 overflow-hidden border lg:h-[min(54svh,32rem)] ${galleryBorder} ${cinematic ? 'bg-[#152d31]' : 'bg-[#dbe9e9]'}`
         : 'relative h-64 overflow-hidden rounded-xl border bg-muted sm:h-80 lg:h-[32rem]'} />
       {!gallery && chosenEntry && <div role="group" aria-label="地點詳情" className="absolute bottom-3 left-3 right-3 z-10 flex items-center justify-between gap-3 rounded-lg border bg-white p-3 shadow-lg sm:right-auto sm:max-w-sm"><p className="font-medium">{chosenEntry.title}</p><Button type="button" variant="outline" aria-label="關閉地點詳情" className="min-h-11" onClick={() => { setSelectedId(null); selectionOrigin.current?.focus() }}>關閉</Button></div>}
       </div>
       <p role="status" aria-live="polite" className={gallery && state.status === 'ready' ? 'sr-only' : 'text-sm text-muted-foreground [.gallery-cinematic_&]:text-white/70'}>
-        {gallery && state.status === 'empty' ? '這一頁沒有附位置的照片。' : status}
+        {gallery && state.status === 'empty' ? '這一頁沒有附位置的照片，仍可依照片清單閱讀。' : status}
       </p>
       {(!gallery || state.status === 'ready') && <p className="text-xs text-[#625a50] [.gallery-cinematic_&]:text-white/70">
         Natural Earth 1:110m 陸地輪廓{gallery ? ' · 點選標記看照片' : ' · 公共領域；地點為合成示意。'}
       </p>}
+      {gallery && state.status === 'ready' && (
+        <button type="button" className={`min-h-11 border px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 ${galleryBorder} ${galleryText}`} onClick={() => { if (mapRef.current) resetMapView(mapRef.current, projection.groups, maxZoom) }}>回到本頁範圍</button>
+      )}
       {!gallery && state.status === 'ready' && (
         <div role="group" aria-label="地圖控制" className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" className="h-auto min-h-11" aria-label="放大地圖" onClick={() => mapRef.current?.zoomIn({ duration: 0 })}>放大地圖</Button>
@@ -243,13 +334,19 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         </div>
       )}
       </div>
+  )
+  const detailPanel = (
       <div
-        hidden={gallery && state.status === 'empty'}
-        className={gallery ? 'space-y-3' : `space-y-4 rounded-xl border p-4 sm:p-6 ${tone === 'editorial' ? 'border-[#ded8ca] bg-[#fffdf9]' : 'bg-card'}`}
+        className={gallery ? `min-w-0 space-y-3 border p-4 ${galleryBorder} ${cinematic ? 'bg-[#151c1a]' : scrapbook ? 'bg-[#fffaf0] shadow-[4px_5px_0_rgba(98,75,43,0.14)]' : 'bg-[#fffdf9]'}` : `space-y-4 rounded-xl border p-4 sm:p-6 ${tone === 'editorial' ? 'border-[#ded8ca] bg-[#fffdf9]' : 'bg-card'}`}
       >
+      {gallery && <div className={`border-b pb-3 ${galleryBorder}`}><h2 className={`text-xl ${cinematic ? 'font-semibold tracking-tight' : 'font-serif'}`}>{cinematic ? '時間線・影像片刻' : scrapbook ? '旅途手記' : '沿著旅程閱讀'}</h2><p className={`mt-1 text-xs ${galleryMuted}`}>本頁 {projection.listItems.length} 張照片 · {projection.markers.length} 張有位置</p></div>}
       {!gallery && <h2 className={`text-xl font-semibold ${tone === 'editorial' ? 'font-serif text-[#34443d]' : ''}`}>{tone === 'editorial' ? '故事與片刻' : '地點與故事'}</h2>}
-      <div id={groupPanelId} role="group" aria-label="同地點的項目" className={gallery ? 'flex max-h-28 flex-wrap gap-2 overflow-y-auto pt-1' : 'space-y-2'} hidden={!expandedGroup}>
-        {expandedGroup && (
+      <div id={groupPanelId} role="group" aria-label="同地點的項目" className={gallery ? 'flex max-h-28 flex-wrap gap-2 overflow-y-auto pt-1' : 'space-y-2'} hidden={gallery ? !expandedGalleryIds.length : !expandedGroup}>
+        {gallery && expandedGalleryIds.length > 0 && <>
+          <p className={`w-full text-xs ${galleryMuted}`}>群組內 {expandedGalleryIds.length} 張照片</p>
+          {expandedGalleryIds.map((id, index) => <Button key={id} type="button" variant="outline" className={`size-11 ${cinematic ? 'border-white/30 bg-transparent text-white' : 'border-[#cfc2ae]'}`} aria-label={`第 ${index + 1} 張：${projection.listItems.find(item => item.id === id)?.title ?? ''}`} aria-pressed={selected === id} onClick={() => setSelectedId(id)}>{index + 1}</Button>)}
+        </>}
+        {!gallery && expandedGroup && (
           <>
             {!gallery && <p>同地點的項目</p>}
             {expandedGroup.markers.map((marker, index) => (
@@ -267,15 +364,24 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         )}
       </div>
       {gallery && chosenEntry && (
-        <div ref={photoCard} role="group" aria-label="標記照片" aria-live="polite" className="relative border-y border-[#cfc2ae] py-3 pr-11 [.gallery-cinematic_&]:border-white/20">
+        <div ref={photoCard} role="group" aria-label="標記照片" aria-live="polite" className={`relative border-y py-3 ${galleryBorder}`}>
+          <div className="flex items-center justify-between gap-2 pb-2">
+            <p className={`text-xs font-semibold ${galleryMuted}`}>照片 {projection.listItems.findIndex(item => item.id === selected) + 1} / {projection.listItems.length}</p>
+            <Button type="button" variant="ghost" className="size-11 [.gallery-cinematic_&]:text-white [.gallery-cinematic_&]:hover:bg-white/10" aria-label="關閉標記照片" onClick={clearSelection}>×</Button>
+          </div>
           {renderDetail?.(chosenEntry)}
-          <Button type="button" variant="ghost" className="absolute right-0 top-1 size-11 [.gallery-cinematic_&]:text-white [.gallery-cinematic_&]:hover:bg-white/10" aria-label="關閉標記照片" onClick={clearSelection}>×</Button>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            {([-1, 1] as const).map(direction => {
+              const next = projection.listItems[projection.listItems.findIndex(item => item.id === selected) + direction]
+              return <button key={direction} type="button" disabled={!next} className={`min-h-11 border px-3 text-sm disabled:opacity-40 ${galleryBorder}`} onClick={() => { if (next) { setSelectedId(next.id); setExpandedGalleryIds([]) } }}>{direction === -1 ? '上一張' : '下一張'}</button>
+            })}
+          </div>
         </div>
       )}
-      <ul ref={listRef} hidden={gallery && state.status !== 'unavailable'} aria-label="地點清單" tabIndex={-1} className="space-y-2">
+      <ul ref={listRef} id={gallery ? groupPanelId + '-list' : undefined} aria-label="地點清單" tabIndex={-1} className={gallery ? 'max-h-64 space-y-2 overflow-y-auto' : 'space-y-2'}>
         {projection.listItems.map((entry) => (
           <li key={entry.id}>
-            <Button type="button" variant="outline" className={`h-auto min-h-14 w-full justify-start whitespace-normal text-left motion-reduce:transition-none hover:bg-slate-100 hover:text-slate-900 ${tone === 'editorial' ? (selected === entry.id ? 'border-[#a68a54] bg-[#f2f1e9] text-[#34443d] hover:bg-[#f2f1e9]' : 'border-[#e4ded2] bg-[#fffdf9] text-[#34443d] hover:bg-[#f5f2eb]') : (selected === entry.id ? 'border-blue-700 bg-blue-50 text-slate-900' : '')}`} data-atlas-id={entry.id} aria-pressed={selected === entry.id} onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedId(entry.id) }}>
+            <Button type="button" variant="outline" className={`h-auto min-h-14 w-full justify-start whitespace-normal text-left motion-reduce:transition-none hover:bg-slate-100 hover:text-slate-900 ${cinematic ? (selected === entry.id ? 'border-[#ddae73] bg-[#23302a] text-white' : 'border-white/20 bg-transparent text-white') : tone === 'editorial' ? (selected === entry.id ? 'border-[#a68a54] bg-[#f2f1e9] text-[#34443d] hover:bg-[#f2f1e9]' : 'border-[#e4ded2] bg-[#fffdf9] text-[#34443d] hover:bg-[#f5f2eb]') : (selected === entry.id ? 'border-blue-700 bg-blue-50 text-slate-900' : '')}`} data-atlas-id={entry.id} aria-pressed={selected === entry.id} onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedId(entry.id); if (gallery) setExpandedGalleryIds([]) }}>
               <span className="block w-full"><span className="block">{entry.title}{!markerIds.has(entry.id) ? '（位置未提供或無法顯示）' : ''}{selected === entry.id ? '（已選取）' : ''}</span>{renderSummary?.(entry)}</span>
             </Button>
             {!gallery && selected === entry.id && renderDetail && <div className="space-y-3 px-3 py-4 text-sm leading-7">{renderDetail(entry)}</div>}
@@ -284,6 +390,10 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
       </ul>
       {!gallery && selected !== null && <Button type="button" variant="outline" className="h-auto min-h-11" onClick={() => setSelectedId(null)}>清除選取</Button>}
       </div>
+  )
+  return (
+    <section aria-label="旅行地圖與地點清單" onKeyDown={gallery ? event => { if (event.key === "Escape" && selected !== null) { event.stopPropagation(); clearSelection() } } : undefined} className={gallery ? `grid gap-4 ${cinematic ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)]' : 'lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]'} ${galleryText}` : 'grid gap-5 motion-reduce:[&_button]:transition-none lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]'}>
+      {cinematic ? <>{detailPanel}{mapPanel}</> : <>{mapPanel}{detailPanel}</>}
     </section>
   )
 }
