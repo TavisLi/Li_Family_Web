@@ -26,6 +26,7 @@ const files = [
   'src/features/travel/youtube.test.ts',
   'src/lib/data/auth-session.test.ts',
   'src/lib/data/family-media-response.test.ts',
+  'src/scripts/api-response-cache-policy.test.mjs',
   'src/lib/data/phase-7-domain.test.ts',
   'src/lib/data/travel-memory-child-access.test.ts',
   'src/lib/site-metadata.test.ts',
