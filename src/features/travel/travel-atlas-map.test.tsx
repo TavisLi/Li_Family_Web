@@ -306,6 +306,15 @@ test('gallery keeps nearby cluster visual, zooms to the cap and offers photo lis
   await act(async () => marker().click())
   assert.match(container.querySelector('[aria-label="同地點的項目"]')?.textContent ?? '', /群組內 2 張照片/)
   assert.ok(container.querySelector('[aria-label="標記照片"]'))
+  const groupButtons = [...container.querySelectorAll('[aria-label="同地點的項目"] button')]
+  assert.equal(groupButtons.length, 2)
+  assert.ok(groupButtons.every(button => button.classList.contains('aria-pressed:bg-[#ddae73]')))
+  assert.ok(groupButtons.every(button => button.classList.contains('aria-pressed:text-[#0d1211]')))
+  assert.equal(groupButtons[0].getAttribute('aria-pressed'), 'true')
+  await act(async () => (groupButtons[1] as unknown as HTMLButtonElement).click())
+  assert.equal(groupButtons[0].getAttribute('aria-pressed'), 'false')
+  assert.equal(groupButtons[1].getAttribute('aria-pressed'), 'true')
+  assert.match(container.querySelector('[aria-label="標記照片"]')?.textContent ?? '', /附近照片/)
   const noLocation = container.querySelector('button[data-atlas-id="synthetic:without-location"]') as unknown as HTMLButtonElement
   await act(async () => noLocation.click())
   assert.equal(noLocation.getAttribute('aria-pressed'), 'true')

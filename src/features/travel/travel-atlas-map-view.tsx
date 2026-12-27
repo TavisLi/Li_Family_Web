@@ -344,7 +344,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
       <div id={groupPanelId} role="group" aria-label="同地點的項目" className={gallery ? 'flex max-h-28 flex-wrap gap-2 overflow-y-auto pt-1' : 'space-y-2'} hidden={gallery ? !expandedGalleryIds.length : !expandedGroup}>
         {gallery && expandedGalleryIds.length > 0 && <>
           <p className={`w-full text-xs ${galleryMuted}`}>群組內 {expandedGalleryIds.length} 張照片</p>
-          {expandedGalleryIds.map((id, index) => <Button key={id} type="button" variant="outline" className={`size-11 ${cinematic ? 'border-white/30 bg-transparent text-white' : 'border-[#cfc2ae]'}`} aria-label={`第 ${index + 1} 張：${projection.listItems.find(item => item.id === id)?.title ?? ''}`} aria-pressed={selected === id} onClick={() => setSelectedId(id)}>{index + 1}</Button>)}
+          {expandedGalleryIds.map((id, index) => <Button key={id} type="button" variant="outline" className={`size-11 aria-pressed:font-semibold ${cinematic ? 'border-white/30 bg-transparent text-white aria-pressed:border-[#ddae73] aria-pressed:bg-[#ddae73] aria-pressed:text-[#0d1211]' : scrapbook ? 'border-[#cfc2ae] aria-pressed:border-[#9e3e2e] aria-pressed:bg-[#9e3e2e] aria-pressed:text-white' : 'border-[#cfc2ae] aria-pressed:border-[#52675d] aria-pressed:bg-[#52675d] aria-pressed:text-white'}`} aria-label={`第 ${index + 1} 張：${projection.listItems.find(item => item.id === id)?.title ?? ''}`} aria-pressed={selected === id} onClick={() => setSelectedId(id)}>{index + 1}</Button>)}
         </>}
         {!gallery && expandedGroup && (
           <>

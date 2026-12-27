@@ -891,7 +891,7 @@ function GalleryExplorer({ gallery, children }: { gallery: TravelMemoryGallery; 
     const title = item.location || item.media.altText
     entries.push({ id, title, coordinate, item: { day: item.day ?? null, time: item.time } })
     cards[id] = (
-      <figure className={cn("grid gap-3", gallery.memory.presentationStyle === "family-scrapbook" && "border border-[#d3b993] bg-[#fffaf0] p-2 pb-4 shadow-sm")}>
+      <figure key={id} className={cn("grid gap-3", gallery.memory.presentationStyle === "family-scrapbook" && "border border-[#d3b993] bg-[#fffaf0] p-2 pb-4 shadow-sm")}>
         <div className={cn("min-w-0", gallery.memory.presentationStyle === "cinematic-timeline" ? "border-b border-white/15" : "border-b border-[#cfc2ae]")}>
           <GalleryPhoto className={gallery.memory.presentationStyle === "cinematic-timeline" ? "aspect-video rounded-none" : "aspect-[4/3] rounded-none"} fallbackLabel={title} fit="contain" media={item.media} sizes="(min-width: 1024px) 33vw, 90vw" tone="travel" />
         </div>
