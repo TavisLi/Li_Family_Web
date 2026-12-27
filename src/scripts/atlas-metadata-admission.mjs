@@ -109,8 +109,14 @@ export function assessMetadataCatalog(catalog) {
       !same(rows.map(row => row.name).sort(), [...relationNames].sort())) return block('METADATA_RELATION_SET')
   const nonnegativeCount = value => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) ||
     (typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(Number(value)))
+  // PostgreSQL JSONB serializes oid as decimal text; keep the original receipt value.
+  const validOid = value => {
+    const numeric = typeof value === 'string' && /^[1-9][0-9]{0,9}$/.test(value) ? Number(value) : value
+    return Number.isInteger(numeric) && numeric >= 1 && numeric <= 4294967295 &&
+      (typeof value !== 'string' || String(numeric) === value)
+  }
   if (rows.some(row => !hasText(row.owner) || row.relkind !== 'r' ||
-      !Number.isInteger(row.oid) || row.oid <= 0 || typeof row.relrowsecurity !== 'boolean' ||
+      !validOid(row.oid) || typeof row.relrowsecurity !== 'boolean' ||
       row.relforcerowsecurity !== false || !nonnegativeCount(row.policy_count) || !isHash(row.catalog_sha256)) ||
       new Set(rows.map(row => row.owner)).size !== 1) return block('METADATA_RELATION_OWNER_OR_RLS')
   const exactly = (value, expected) => value === expected || value === String(expected)
