@@ -177,3 +177,27 @@ test('real CLI refuses incomplete admission, unavailable handoff and invalid end
       { status: 'BLOCK', code: 'METADATA_READER_ENDPOINT_SCOPE' })
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
+
+test('precheck accepts canonical PostgreSQL JSONB oid strings without rewriting receipt values', () => {
+  const catalog = catalogFixture()
+  catalog.relations.forEach(row => { row.oid = String(row.oid) })
+  catalog.relations[0].oid = '4294967295'
+  const before = structuredClone(catalog)
+  assert.deepEqual(assessMetadataCatalog(catalog), {
+    status: 'PASS', code: 'METADATA_PRECHECK_VERIFIED', formalInventoryReadiness: 'UNKNOWN',
+  })
+  assert.deepEqual(catalog, before)
+  catalog.relations[0].oid = 4294967295
+  assert.equal(assessMetadataCatalog(catalog).status, 'PASS')
+})
+
+test('precheck rejects noncanonical or out-of-range PostgreSQL OIDs', () => {
+  for (const oid of [null, undefined, false, true, {}, [], 0, -1, 1.5, NaN, Infinity,
+    4294967296, '', '0', '-1', '+1', '01', '1.0', '1e1', ' 1', '1 ', '1\n', '4294967296', '99999999999999999999']) {
+    const catalog = catalogFixture()
+    catalog.relations[0].oid = oid
+    assert.deepEqual(assessMetadataCatalog(catalog), {
+      status: 'BLOCK', code: 'METADATA_RELATION_OWNER_OR_RLS', formalInventoryReadiness: 'UNKNOWN',
+    }, String(oid))
+  }
+})
