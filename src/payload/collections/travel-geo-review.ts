@@ -120,7 +120,8 @@ export async function reviewTravelGeo(req: PayloadRequest, kind: Kind, id: numbe
     const content = geoContent(entry.geo)
     canonicalGeo(content)
     if (body.action === 'approve' && (content.crs !== 'WGS84' || typeof content.latitude !== 'number' || typeof content.longitude !== 'number')) throw new Error('Confirmed WGS84 coordinates required')
-    const approval = body.action === 'revoke' ? null : {
+    // Explicit nullable leaves are required by Payload's nested group update.
+    const approval = body.action === 'revoke' ? { snapshot: null, audience: null, confirmedBy: null } : {
       snapshot: geoApprovalSnapshot(entry.owner, entry.geo, body.audience as 'family' | 'public', doc, parent),
       audience: body.audience, confirmedBy: String(req.user!.id),
     }
@@ -131,8 +132,25 @@ export async function reviewTravelGeo(req: PayloadRequest, kind: Kind, id: numbe
     const saved = geoRows(readBack.doc, kind).find(item => travelAtlasOwnerIdentity(item.owner) === travelAtlasOwnerIdentity(entry.owner))
     if (!saved || canonicalGeo(geoContent(saved.geo)) !== canonicalGeo(content) ||
       !isDeepStrictEqual(geoApprovalValue(saved.geo.approval), geoApprovalValue(approval))) throw new Error('Geo review read-back mismatch')
+    // Draft writes do not necessarily alter the published version. Never
+    // report an unconditional revocation while the published raw grant remains.
+    // Published Plan projections use latest-version withdrawal as a veto; other
+    // consumers must independently enforce the same boundary before exposing Geo.
+    let publishedGrantRemains = false
+    if (body.action === 'revoke') {
+      const published = await req.payload.findByID({ collection: kind === 'plan' ? 'travel-plans' : 'travel-memory-days',
+        id, locale: 'all', fallbackLocale: false, depth: 0, draft: false, disableErrors: true, overrideAccess: false, req })
+      if (published && published.id !== id) throw new Error('Published geo owner mismatch')
+      const publishedRow = published as unknown as Row | null
+      if (publishedRow?._status === 'published') {
+        const publishedEntry = geoRows(publishedRow, kind).find(item => travelAtlasOwnerIdentity(item.owner) === travelAtlasOwnerIdentity(entry.owner))
+        publishedGrantRemains = Boolean(publishedEntry && geoApprovalValue(publishedEntry.geo.approval))
+        if (readBack.doc._status === 'published' && publishedGrantRemains) throw new Error('Published geo revoke read-back mismatch')
+      }
+    }
     if (started) await commitTransaction(req)
-    return { result: body.action === 'approve' ? 'approved' : 'revoked', revision: geoReviewRevision(readBack.doc, readBack.parent) }
+    return { result: body.action === 'approve' ? 'approved' : publishedGrantRemains ? 'revoked-draft' : 'revoked',
+      ...(publishedGrantRemains ? { publishedGrantRemains: true } : {}), revision: geoReviewRevision(readBack.doc, readBack.parent) }
   } catch (error) {
     if (started) await killTransaction(req)
     throw error

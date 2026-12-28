@@ -8,6 +8,7 @@ import {
   getTravelMemoryOverviewBySlug,
   getTravelProjectBySlug,
 } from '@/lib/data/travel'
+import { readPublishedPlanDailyMap } from '@/lib/data/plan-daily-map'
 import { getMediaUrl } from '@/lib/media'
 import { absoluteSiteUrl, metadataImageUrl } from '@/lib/site-metadata'
 import { travelMemoryMultipageEnabled } from '@/lib/travel-memory-rollout'
@@ -70,5 +71,6 @@ export default async function TravelPage({ params }: TravelPageProps) {
 
   const threads = await getTravelInteractionThreads(travelInteractionIds(project))
 
-  return <TravelDetailPage project={project} threads={threads} />
+  const planDays = project.kind === 'plan' ? await readPublishedPlanDailyMap(project) : undefined
+  return <TravelDetailPage project={project} threads={threads} planDays={planDays} />
 }

@@ -61,6 +61,9 @@ for (const kind of ['plan', 'memory'] as const) {
     ...input, action: 'revoke', expectedRevision: geoReviewRevision(store.state.doc, store.state.parent),
   })
   assert.equal(revoke.result, 'revoked')
+  const revokePatch = record(store.updateOptions.at(-1)!.data)
+  assert.deepEqual(geoRows({ ...store.state.doc, ...revokePatch }, kind)[0]!.geo.approval,
+    { snapshot: null, audience: null, confirmedBy: null }, 'nested group revoke writes explicit null leaves')
   assert.deepEqual(geoRows(store.state.doc, kind)[0]!.geo.approval, { snapshot: null, audience: null, confirmedBy: null })
   assert.equal(store.state.doc._status, 'published')
 
@@ -139,3 +142,25 @@ for (const user of [null, { id: 2, role: 'family' }]) {
   }
 }
 console.log('Travel geo review service/endpoint tests PASS (synthetic transaction store; no DB proof)')
+
+// A newer draft does not make the published row disappear. The service must
+// distinguish draft-only withdrawal from published approval removal.
+for(const kind of ['plan','memory'] as const){
+  const current=syntheticStore(kind,'draft')
+  const entry=geoRows(current.state.doc,kind)[0]!
+  const published=structuredClone(current.state.doc)
+  published._status='published'
+  const publishedEntry=geoRows(published,kind)[0]!
+  publishedEntry.geo.approval={snapshot:'existing-published-grant',audience:'public',confirmedBy:'fixture'}
+  const originalFind=current.req.payload.findByID.bind(current.req.payload)
+  current.req.payload.findByID=(async(args:Parameters<typeof originalFind>[0])=>{
+    if(args.draft===false && args.collection!=='travel-memories')return structuredClone(published)
+    return originalFind(args)
+  }) as typeof current.req.payload.findByID
+  const response=await reviewTravelGeo(current.req,kind,Number(current.state.doc.id),{
+    action:'revoke',expectedRevision:geoReviewRevision(current.state.doc,current.state.parent),sectionOrDayKey:entry.owner[2],itemKey:entry.owner[3],
+  })
+  assert.equal(response.result,'revoked-draft')
+  assert.equal(current.state.doc._status,'draft')
+  assert.deepEqual(geoRows(current.state.doc,kind)[0]!.geo.approval,{snapshot:null,audience:null,confirmedBy:null})
+}

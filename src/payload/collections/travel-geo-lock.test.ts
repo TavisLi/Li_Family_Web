@@ -74,3 +74,10 @@ await assert.rejects(() => lockTravelGeoRequest({
 } as never), error => error === lockFailure)
 
 console.log('Travel geo transaction lock tests PASS (synthetic transaction boundary)')
+
+const readerStatements:unknown[]=[]
+const readerReq={transactionID:'read-tx',payload:{db:{sessions:{'read-tx':{db:{execute:async(statement:unknown)=>{
+ readerStatements.push(statement);return {rows:[{locked:true,isolation:'read committed'}]}
+}}}}}}}
+await lockTravelGeoRequest(readerReq as never,'read')
+assert.deepEqual(readerStatements,[sql`select pg_try_advisory_xact_lock_shared(180, 1) as locked, current_setting('transaction_isolation') as isolation`])
