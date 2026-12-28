@@ -8,6 +8,8 @@ import {
 import { PayloadImage } from '@/components/ui/payload-image'
 import type { TravelInteractionThread } from '@/lib/data/travel'
 import type { TravelRuntimeRecord } from '@/lib/travel-runtime'
+import { PublishedPlanDailyMap } from './atlas/published-plan-daily-map'
+import type { PublishedPlanDay } from '@/lib/data/plan-daily-map-projection'
 import { CompletedTravelLedger } from './completed-travel-ledger'
 import { TravelPhotoGalleryPreview } from './travel-photo-gallery'
 import {
@@ -21,14 +23,18 @@ import { toYouTubeEmbedUrl } from './youtube'
 type TravelDetailPageProps = {
   project: TravelRuntimeRecord
   threads: Record<string, TravelInteractionThread>
+  planDays?: readonly PublishedPlanDay[]
 }
 
-export function TravelDetailPage({ project, threads }: TravelDetailPageProps) {
+export function TravelDetailPage({ project, threads, planDays }: TravelDetailPageProps) {
   return (
     <main className="overflow-hidden bg-[linear-gradient(135deg,#f8fafc_0%,#eef7f4_44%,#f8efe5_100%)] text-slate-950">
       <TravelHero project={project} />
       {project.status === 'planning' ? (
-        <PlanningTravelView project={project} threads={threads} />
+        <>
+          {planDays?.length ? <PublishedPlanDailyMap days={planDays} /> : null}
+          <PlanningTravelView project={project} threads={threads} />
+        </>
       ) : (
         <>
           <CompletedTravelView project={project} />
