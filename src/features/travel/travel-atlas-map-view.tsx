@@ -39,9 +39,11 @@ function resetMapView(map: MapLibreMap, groups: readonly TravelAtlasMarkerGroup[
 }
 
 /** Entries must already be filtered for the current reader by their owning data layer. */
-export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, tone = 'default', layout = 'atlas', galleryStyle = 'editorial-journal' }: { entries: readonly TravelAtlasEntry<T>[]; renderDetail?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderSummary?: (entry: TravelAtlasEntry<T>) => React.ReactNode; tone?: 'default' | 'editorial'; layout?: 'atlas' | 'gallery' | 'plan'; galleryStyle?: GalleryStyle }) {
+export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, renderLink, tone = 'default', layout = 'atlas', galleryStyle = 'editorial-journal' }: { entries: readonly TravelAtlasEntry<T>[]; renderDetail?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderSummary?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderLink?: (entry: TravelAtlasEntry<T>) => React.ReactNode; tone?: 'default' | 'editorial'; layout?: 'atlas' | 'gallery' | 'plan' | 'corridor'; galleryStyle?: GalleryStyle }) {
   const gallery = layout === 'gallery'
   const plan = layout === 'plan'
+  const corridor = layout === 'corridor'
+  const [chosenGroupId, setChosenGroupId] = useState<string | null>(null)
   const [planWide, setPlanWide] = useState(false)
   const [planInitialized, setPlanInitialized] = useState(false)
   const [planShowMap, setPlanShowMap] = useState(false)
@@ -108,7 +110,8 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
 
   useEffect(() => {
     if (state.status !== 'ready' || selected === null) return
-    const marker = projection.markers.find((item) => item.id === selected)
+    const chosenGroup = corridor ? projection.groups.find(group => group.id === chosenGroupId && group.markers.some(marker => marker.id === selected)) : undefined
+    const marker = chosenGroup?.markers.find(item => item.id === selected) ?? projection.markers.find((item) => item.id === selected)
     const map = mapRef.current
     if (!marker || !map) return
     const center: [number, number] = [marker.coordinate.longitude, marker.coordinate.latitude]
@@ -122,7 +125,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
     if (point.x < 24 || point.y < 24 || point.x > container.clientWidth - 24 || point.y > container.clientHeight - 24) {
       map.panTo(center, { duration: 0 })
     }
-  }, [gallery, projection, selected, state.status])
+  }, [gallery, corridor, chosenGroupId, projection, selected, state.status])
 
   useEffect(() => {
     if (!planMapEnabled || projection.markers.length === 0 || !mapContainer.current) return
@@ -226,7 +229,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
               } else {
                 element.textContent = itemIds.length > 1 ? String(itemIds.length) : tone === 'editorial' ? '✦' : '●'
               }
-              element.setAttribute('aria-label', nearby ? `附近 ${itemIds.length} 張照片，放大或展開` : itemIds.length > 1 ? `同地點 ${itemIds.length} 個項目` : `選取 ${group.markers[0].title}`)
+              element.setAttribute('aria-label', nearby ? `附近 ${itemIds.length} 張照片，放大或展開` : itemIds.length > 1 ? `同地點 ${itemIds.length} ${corridor ? '趟旅行' : '個項目'}` : `選取 ${group.markers[0].title}`)
               const pressed = selectedRef.current !== null && itemIds.includes(selectedRef.current)
               element.setAttribute('aria-pressed', String(pressed))
               element.classList.toggle('ring-4', pressed)
@@ -246,8 +249,8 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
                   }
                   setSelectedId(current => current && itemIds.includes(current) ? current : itemIds[0])
                   setExpandedGalleryIds(itemIds.length > 1 ? itemIds : [])
-                } else if (itemIds.length === 1) { setSelectedId(itemIds[0]); if (plan) setExpandedGroupId(null) }
-                else setExpandedGroupId((current) => current === group.id ? null : group.id)
+                } else if (itemIds.length === 1) { setSelectedId(itemIds[0]); if (corridor) setChosenGroupId(group.id); if (plan || corridor) setExpandedGroupId(null) }
+                else { if (corridor) { setChosenGroupId(group.id); setSelectedId(current => current && itemIds.includes(current) ? current : null) } setExpandedGroupId((current) => current === group.id ? null : group.id) }
               })
               let coordinate: [number, number] = [group.coordinate.longitude, group.coordinate.latitude]
               if (nearby) {
@@ -311,7 +314,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         target.focus()
       }
     }
-  }, [projection, groupPanelId, tone, gallery, maxZoom, cinematic, planMapEnabled, plan])
+  }, [projection, groupPanelId, tone, gallery, maxZoom, cinematic, planMapEnabled, plan, corridor])
 
   const status = state.status === 'loading' ? '地圖載入中' :
     state.status === 'ready' ? '地圖已載入' :
@@ -336,7 +339,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         <h2 className="font-serif text-xl text-[#29251f] [.gallery-cinematic_&]:text-white">照片地圖</h2>
         <p className="text-xs text-[#625a50] [.gallery-cinematic_&]:text-white/70">本頁 · {projection.markers.length} 張有位置的照片</p>
       </div>}
-      <div className="relative" hidden={(gallery || plan) && state.status !== 'ready' && state.status !== 'loading'}>
+      <div className="relative" hidden={(gallery || plan || corridor) && state.status !== 'ready' && state.status !== 'loading'}>
       <div ref={mapContainer} role="region" aria-label="互動地圖" className={gallery
         ? `relative h-[min(54svh,25rem)] min-h-60 overflow-hidden border lg:h-[min(54svh,32rem)] ${galleryBorder} ${cinematic ? 'bg-[#152d31]' : 'bg-[#dbe9e9]'}`
         : 'relative h-64 overflow-hidden rounded-xl border bg-muted sm:h-80 lg:h-[32rem]'} />
@@ -346,7 +349,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         {gallery && state.status === 'empty' ? '這一頁沒有附位置的照片，仍可依照片清單閱讀。' : status}
       </p>
       {(!gallery || state.status === 'ready') && <p className="text-xs text-[#625a50] [.gallery-cinematic_&]:text-white/70">
-        Natural Earth 1:110m 陸地輪廓{gallery ? ' · 點選標記看照片' : plan ? ' · 公共領域；僅顯示地點位置。' : ' · 公共領域；地點為合成示意。'}
+        Natural Earth 1:110m 陸地輪廓{gallery ? ' · 點選標記看照片' : plan || corridor ? ' · 公共領域；僅顯示已確認地點，不代表實際行經路線。' : ' · 公共領域；地點為合成示意。'}
       </p>}
       {gallery && state.status === 'ready' && (
         <button type="button" className={`min-h-11 border px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 ${galleryBorder} ${galleryText}`} onClick={() => { if (mapRef.current) resetMapView(mapRef.current, projection.groups, maxZoom) }}>回到本頁範圍</button>
@@ -355,7 +358,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         <div role="group" aria-label="地圖控制" className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" className="h-auto min-h-11" aria-label="放大地圖" onClick={() => mapRef.current?.zoomIn({ duration: 0 })}>放大地圖</Button>
           <Button type="button" variant="outline" className="h-auto min-h-11" aria-label="縮小地圖" onClick={() => mapRef.current?.zoomOut({ duration: 0 })}>縮小地圖</Button>
-          <Button type="button" variant="outline" className="h-auto min-h-11" aria-label="重設地圖" onClick={() => { if (mapRef.current) resetMapView(mapRef.current, projection.groups, maxZoom) }}>重設地圖</Button>
+          <Button type="button" variant="outline" className="h-auto min-h-11" aria-label="重設地圖" onClick={() => { if (corridor) { setSelectedId(null); setChosenGroupId(null); setExpandedGroupId(null) } if (mapRef.current) resetMapView(mapRef.current, projection.groups, maxZoom) }}>重設地圖</Button>
         </div>
       )}
       </div>
@@ -365,7 +368,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         className={gallery ? `min-w-0 space-y-3 border p-4 ${galleryBorder} ${cinematic ? 'bg-[#151c1a]' : scrapbook ? 'bg-[#fffaf0] shadow-[4px_5px_0_rgba(98,75,43,0.14)]' : 'bg-[#fffdf9]'}` : `space-y-4 rounded-xl border p-4 sm:p-6 ${tone === 'editorial' ? 'border-[#ded8ca] bg-[#fffdf9]' : 'bg-card'}`}
       >
       {gallery && <div className={`border-b pb-3 ${galleryBorder}`}><h2 className={`text-xl ${cinematic ? 'font-semibold tracking-tight' : 'font-serif'}`}>{cinematic ? '時間線・影像片刻' : scrapbook ? '旅途手記' : '沿著旅程閱讀'}</h2><p className={`mt-1 text-xs ${galleryMuted}`}>本頁 {projection.listItems.length} 張照片 · {projection.markers.length} 張有位置</p></div>}
-      {!gallery && <h2 className={`text-xl font-semibold ${tone === 'editorial' ? 'font-serif text-[#34443d]' : ''}`}>{plan ? '今日行程' : tone === 'editorial' ? '故事與片刻' : '地點與故事'}</h2>}
+      {!gallery && <h2 className={`text-xl font-semibold ${tone === 'editorial' ? 'font-serif text-[#34443d]' : ''}`}>{corridor ? '旅行清單' : plan ? '今日行程' : tone === 'editorial' ? '故事與片刻' : '地點與故事'}</h2>}
       <div id={groupPanelId} role="group" aria-label="同地點的項目" className={gallery ? 'flex max-h-28 flex-wrap gap-2 overflow-y-auto pt-1' : 'space-y-2'} hidden={gallery ? !expandedGalleryIds.length : !expandedGroup}>
         {gallery && expandedGalleryIds.length > 0 && <>
           <p className={`w-full text-xs ${galleryMuted}`}>群組內 {expandedGalleryIds.length} 張照片</p>
@@ -373,7 +376,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
         </>}
         {!gallery && expandedGroup && (
           <>
-            {!gallery && <p>同地點的項目</p>}
+            {!gallery && <p>{corridor ? '同地點的旅行' : '同地點的項目'}</p>}
             {expandedGroup.markers.map((marker, index) => (
               <Button
                 key={marker.id}
@@ -382,7 +385,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
                 aria-label={gallery ? `第 ${index + 1} 張：${marker.title}` : undefined}
                 className={gallery ? 'size-11 border-[#cfc2ae] aria-pressed:bg-[#52675d] aria-pressed:text-white' : 'h-auto min-h-11 whitespace-normal text-left'}
                 aria-pressed={selected === marker.id}
-                onClick={() => { setSelectedId(marker.id); if (plan) setExpandedGroupId(null) }}
+                onClick={() => { setSelectedId(marker.id); if (corridor) setChosenGroupId(expandedGroup.id); if (plan) setExpandedGroupId(null) }}
               >{gallery ? index + 1 : marker.title}</Button>
             ))}
           </>
@@ -403,16 +406,17 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, to
           </div>
         </div>
       )}
-      <ul ref={listRef} id={gallery ? groupPanelId + '-list' : undefined} aria-label="地點清單" tabIndex={-1} className={gallery ? 'max-h-64 space-y-2 overflow-y-auto' : plan ? 'space-y-1 border-l-2 border-[#cdd6cc] pl-3' : 'space-y-2'}>
+      <ul ref={listRef} id={gallery ? groupPanelId + '-list' : undefined} aria-label={corridor ? '旅行清單' : '地點清單'} tabIndex={-1} className={gallery ? 'max-h-64 space-y-2 overflow-y-auto' : plan ? 'space-y-1 border-l-2 border-[#cdd6cc] pl-3' : 'space-y-2'}>
         {projection.listItems.map((entry) => (
           <li key={entry.id}>
-            <Button type="button" variant="outline" className={`h-auto min-h-14 w-full justify-start whitespace-normal text-left motion-reduce:transition-none hover:bg-slate-100 hover:text-slate-900 ${cinematic ? (selected === entry.id ? 'border-[#ddae73] bg-[#23302a] text-white' : 'border-white/20 bg-transparent text-white') : tone === 'editorial' ? (selected === entry.id ? 'border-[#a68a54] bg-[#f2f1e9] text-[#34443d] hover:bg-[#f2f1e9]' : 'border-[#e4ded2] bg-[#fffdf9] text-[#34443d] hover:bg-[#f5f2eb]') : (selected === entry.id ? plan ? 'border-amber-700 bg-amber-50 text-slate-900' : 'border-blue-700 bg-blue-50 text-slate-900' : '')}`} data-atlas-id={entry.id} aria-pressed={selected === entry.id} onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedId(entry.id); if (gallery) setExpandedGalleryIds([]); if (plan) setExpandedGroupId(null) }}>
+            <Button type="button" variant="outline" className={`h-auto min-h-14 w-full justify-start whitespace-normal text-left motion-reduce:transition-none hover:bg-slate-100 hover:text-slate-900 ${cinematic ? (selected === entry.id ? 'border-[#ddae73] bg-[#23302a] text-white' : 'border-white/20 bg-transparent text-white') : tone === 'editorial' ? (selected === entry.id ? 'border-[#a68a54] bg-[#f2f1e9] text-[#34443d] hover:bg-[#f2f1e9]' : 'border-[#e4ded2] bg-[#fffdf9] text-[#34443d] hover:bg-[#f5f2eb]') : (selected === entry.id ? plan ? 'border-amber-700 bg-amber-50 text-slate-900' : 'border-blue-700 bg-blue-50 text-slate-900' : '')}`} data-atlas-id={entry.id} aria-pressed={selected === entry.id} onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedId(entry.id); if (gallery) setExpandedGalleryIds([]); if (plan || corridor) setExpandedGroupId(null); if (corridor) setChosenGroupId(null) }}>
               <span className="block w-full"><span className="block">{plan && <span className="mr-2 font-mono text-amber-700">{String(projection.listItems.findIndex(item => item.id === entry.id)+1).padStart(2,'0')}</span>}{entry.title}{!markerIds.has(entry.id) ? '（位置未提供或無法顯示）' : ''}{selected === entry.id ? '（已選取）' : ''}</span>{renderSummary?.(entry)}{plan && (() => {
                 const group = projection.groups.find(group => group.markers.some(marker => marker.id === entry.id))
                 const siblings = group?.markers.filter(marker => marker.id !== entry.id).map(marker => String(projection.listItems.findIndex(item => item.id === marker.id) + 1).padStart(2, '0')) ?? []
                 return siblings.length > 0 ? <span className="mt-1 block text-xs font-medium text-[#365b4c]">與 {siblings.join('、')} 同址</span> : null
               })()}</span>
             </Button>
+            {corridor && renderLink && <div className="px-2">{renderLink(entry)}</div>}
             {!gallery && selected === entry.id && renderDetail && <div className={plan ? 'space-y-2 rounded-b-md border-x border-b border-amber-200 bg-amber-50/60 px-3 py-3 text-sm leading-7' : 'space-y-3 px-3 py-4 text-sm leading-7'}>{renderDetail(entry)}</div>}
           </li>
         ))}
