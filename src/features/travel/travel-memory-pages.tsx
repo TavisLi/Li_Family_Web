@@ -15,7 +15,7 @@ import type { Media, TravelMemoryDay } from '@/payload/payload-types'
 import type { TravelAtlasEntry } from '@/lib/travel-atlas'
 import { cn } from '@/lib/utils'
 import { toSafeYouTubeExternalUrl, toYouTubeEmbedUrl } from './youtube'
-import { TravelGalleryExplorer } from './travel-gallery-explorer'
+import { GalleryNavigationLink, TravelGalleryExplorer } from './travel-gallery-explorer'
 import { TravelMomentAnchor } from './travel-moment-anchor'
 import { SourceBody } from './travel-source-sections'
 
@@ -1127,29 +1127,35 @@ function GalleryFilters({ gallery, visual }: { gallery: TravelMemoryGallery; vis
     <div className="mt-8 grid gap-3 [&_a:focus-visible]:outline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4">
       <nav className="flex flex-wrap gap-2" aria-label="按類型篩選媒體">
         {([{ type: null, label: '全部' }, { type: 'photo', label: '照片' }, { type: 'youtube', label: '影片' }] as const).map(({ type, label }) => (
-          <Link aria-current={gallery.selectedType === type ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedType === type ? visual.button : visual.card)} href={galleryHref(gallery, { type, page: 1 })} key={type ?? 'all'}>{label}</Link>
+          <GalleryNavigationLink aria-current={gallery.selectedType === type ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedType === type ? visual.button : visual.card)} href={galleryHref(gallery, { type, page: 1 })} key={type ?? 'all'}>{label}</GalleryNavigationLink>
         ))}
       </nav>
       <nav className={cn("border-y py-3", visual.border)} aria-label="按日期篩選媒體">
         {selectedDayIndex >= 0 && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          {previousDay ? <Link className={cn('inline-flex min-h-11 items-center px-3 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { dayKey: previousDay.dayKey, page: 1 })}>‹ 上一日</Link> : <span />}
+          {previousDay ? <GalleryNavigationLink className={cn('inline-flex min-h-11 items-center px-3 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { dayKey: previousDay.dayKey, page: 1 })}>‹ 上一日</GalleryNavigationLink> : <span />}
           <span className={cn('min-w-0 text-sm font-semibold', visual.title)}>{gallery.memory.days[selectedDayIndex].title}</span>
-          {nextDay ? <Link className={cn('inline-flex min-h-11 items-center px-3 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { dayKey: nextDay.dayKey, page: 1 })}>下一日 ›</Link> : <span />}
+          {nextDay ? <GalleryNavigationLink className={cn('inline-flex min-h-11 items-center px-3 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { dayKey: nextDay.dayKey, page: 1 })}>下一日 ›</GalleryNavigationLink> : <span />}
         </div>}
         <div className="flex flex-wrap gap-2">
-        <Link aria-current={gallery.selectedDayKey === null ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedDayKey === null ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: null, page: 1 })}>所有日期</Link>
+        <GalleryNavigationLink aria-current={gallery.selectedDayKey === null ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedDayKey === null ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: null, page: 1 })}>所有日期</GalleryNavigationLink>
         {gallery.memory.days.map((day) => (
-          <Link aria-current={gallery.selectedDayKey === day.dayKey ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedDayKey === day.dayKey ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: day.dayKey, page: 1 })} key={day.dayKey}><span className="font-mono">Day {day.day}{day.date ? ` · ${day.date.slice(5, 10).replace("-", "/")}` : ""}</span></Link>
+          <GalleryNavigationLink aria-current={gallery.selectedDayKey === day.dayKey ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedDayKey === day.dayKey ? visual.button : visual.card)} href={galleryHref(gallery, { dayKey: day.dayKey, page: 1 })} key={day.dayKey}><span className="font-mono">Day {day.day}{day.date ? ` · ${day.date.slice(5, 10).replace("-", "/")}` : ""}</span></GalleryNavigationLink>
         ))}
         </div>
       </nav>
       {gallery.locations.length ? (
-        <nav className="flex flex-wrap gap-2" aria-label="按地點篩選媒體">
-          <Link aria-current={gallery.selectedLocation === null ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedLocation === null ? visual.button : visual.card)} href={galleryHref(gallery, { location: null, page: 1 })}>所有地點</Link>
+        <details className={cn('group border-y py-1', visual.border)}>
+          <summary className={cn('flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden', visual.title)}>
+            <span className="min-w-0 break-words">地點：{gallery.selectedLocation ?? '所有地點'}（{gallery.locations.length}）</span>
+            <span aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180">⌄</span>
+          </summary>
+          <nav className="flex max-h-64 flex-wrap gap-2 overflow-y-auto px-2 pb-3 pt-1" aria-label="按地點篩選媒體">
+          <GalleryNavigationLink aria-current={gallery.selectedLocation === null ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedLocation === null ? visual.button : visual.card)} href={galleryHref(gallery, { location: null, page: 1 })}>所有地點</GalleryNavigationLink>
           {gallery.locations.map((location) => (
-            <Link aria-current={gallery.selectedLocation === location ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedLocation === location ? visual.button : visual.card)} href={galleryHref(gallery, { location, page: 1 })} key={location}>{location}</Link>
+            <GalleryNavigationLink aria-current={gallery.selectedLocation === location ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center px-3 py-2 text-sm font-semibold motion-safe:transition active:translate-y-px', gallery.selectedLocation === location ? visual.button : visual.card)} href={galleryHref(gallery, { location, page: 1 })} key={location}>{location}</GalleryNavigationLink>
           ))}
-        </nav>
+          </nav>
+        </details>
       ) : null}
     </div>
   )
@@ -1159,9 +1165,9 @@ function GalleryPagination({ gallery, visual }: { gallery: TravelMemoryGallery; 
   if (gallery.totalPages <= 1) return null
   return (
     <nav className="mt-12 flex items-center justify-between gap-4" aria-label="相簿分頁">
-      {gallery.page > 1 ? <Link className={cn('px-4 py-2 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { page: gallery.page - 1 })}>上一頁</Link> : <span />}
+      {gallery.page > 1 ? <GalleryNavigationLink className={cn('inline-flex min-h-11 items-center px-4 py-2 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { page: gallery.page - 1 })}>上一頁</GalleryNavigationLink> : <span />}
       <span className={cn('text-sm', visual.muted)}>{gallery.page} / {gallery.totalPages}</span>
-      {gallery.page < gallery.totalPages ? <Link className={cn('px-4 py-2 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { page: gallery.page + 1 })}>下一頁</Link> : null}
+      {gallery.page < gallery.totalPages ? <GalleryNavigationLink className={cn('inline-flex min-h-11 items-center px-4 py-2 text-sm font-semibold', visual.card)} href={galleryHref(gallery, { page: gallery.page + 1 })}>下一頁</GalleryNavigationLink> : null}
     </nav>
   )
 }
