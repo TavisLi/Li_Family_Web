@@ -32,6 +32,7 @@ const files = [
   'src/lib/site-metadata.test.ts',
   'src/lib/travel-atlas.test.ts',
   'src/lib/data/travel-corridor-projection.test.ts',
+  'src/lib/data/travel-corridor-batch.test.ts',
   'src/lib/travel-geo-value.test.ts',
   'src/lib/travel-domain.test.ts',
   'src/lib/travel-interactions.test.ts',

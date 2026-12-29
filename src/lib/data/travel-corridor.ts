@@ -7,13 +7,10 @@ import { createCorridorEntries } from '../travel-corridor'
 import type { Wgs84Coordinate } from '../travel-atlas'
 import { getCurrentUser, userReq } from './auth'
 import { getPayloadClient } from './payload'
-import { projectAuthorizedCorridorCoordinates } from './travel-corridor-projection'
+import { CORRIDOR_MAX_TRIPS, readCorridorCoordinateBatches, type CorridorBatchReader } from './travel-corridor-batch'
 
-const LIMIT = 24 // Preserve the existing travel index's bounded list.
-const DAY_LIMIT = 64
-type Row = Record<string, unknown>
+const LIMIT = CORRIDOR_MAX_TRIPS // Preserve the existing authorized travel index list.
 type Payload = Awaited<ReturnType<typeof getPayloadClient>>
-const row = (value: unknown) => value as Row
 const published = { _status: { equals: 'published' } } as const
 const ownerSelect = { slug: true, isPrivate: true, _status: true, updatedAt: true } as const
 const rawOwnerSelect = { ...ownerSelect, geoAccessRevision: true } as const
@@ -27,39 +24,37 @@ async function authorizedProjects(payload: Payload, user: User | null, req?: Pay
   return mergeTravelRuntimeRecords(plans.docs, memories.docs, LIMIT)
 }
 
-async function ownerPoints(payload: Payload, req: PayloadRequest, project: TravelRuntimeRecord, family: boolean): Promise<Wgs84Coordinate[]> {
-  if (!Number.isSafeInteger(project.sourceId)) return []
-  const id = project.sourceId
-  const authorizedArgs = { id, req, depth: 0, draft: false, overrideAccess: false, disableErrors: true } as const
-  const rawArgs = { id, req, depth: 0, overrideAccess: true, disableErrors: true, locale: 'all', fallbackLocale: false } as const
-  if (project.kind === 'plan') {
-    const authorized = await payload.findByID({ collection: 'travel-plans', ...authorizedArgs, select: ownerSelect })
-    if (!authorized || authorized._status !== 'published' || authorized.slug !== project.slug ||
-      authorized.isPrivate !== project.isPrivate || (!family && authorized.isPrivate !== false)) return []
-    const select = { ...rawOwnerSelect, planningSections: { anchor: true, geoStops: true } } as const
-    const raw = await payload.findByID({ collection: 'travel-plans', ...rawArgs, draft: false, select })
-    const latest = await payload.findByID({ collection: 'travel-plans', ...rawArgs, draft: true, select })
-    return raw ? projectAuthorizedCorridorCoordinates({ kind: 'plan', authorized: row(authorized), raw: row(raw), latest: latest ? row(latest) : null, family }) : []
-  }
-  const authorized = await payload.findByID({ collection: 'travel-memories', ...authorizedArgs, select: ownerSelect })
-  if (!authorized || authorized._status !== 'published' || authorized.slug !== project.slug ||
-    authorized.isPrivate !== project.isPrivate || (!family && authorized.isPrivate !== false)) return []
-  const raw = await payload.findByID({ collection: 'travel-memories', ...rawArgs, draft: false, select: rawOwnerSelect })
-  const latest = await payload.findByID({ collection: 'travel-memories', ...rawArgs, draft: true, select: rawOwnerSelect })
-  if (!raw || !latest) return []
-  const parent = { authorized: row(authorized), raw: row(raw), latest: row(latest) }
+/** Every privileged query is restricted to exact IDs established by the
+ * preceding normal-access batch in the same shared lock transaction. */
+function corridorReader(payload: Payload, req: PayloadRequest): CorridorBatchReader {
+  const base = { req, depth: 0 } as const
+  const rawArgs = { ...base, overrideAccess: true, locale: 'all', fallbackLocale: false } as const
+  const authorizedArgs = { ...base, draft: false, overrideAccess: false } as const
+  const byIds = (ids: readonly number[]) => ({ id: { in: [...ids] } })
   const daySelect = { memory: true, dayKey: true, _status: true, updatedAt: true } as const
-  const days = await payload.find({ collection: 'travel-memory-days', depth: 0, limit: DAY_LIMIT, draft: false, overrideAccess: false, req,
-    where: { and: [published, { memory: { equals: id } }] }, select: daySelect, sort: 'dayKey' })
-  const result: Wgs84Coordinate[] = []
-  for (const day of days.docs) {
-    if (day._status !== 'published' || day.memory !== id) continue
-    const select = { ...daySelect, geoAccessRevision: true, moments: { momentKey: true, geo: true } } as const
-    const current = await payload.findByID({ collection: 'travel-memory-days', ...rawArgs, id: day.id, draft: false, select })
-    const newest = await payload.findByID({ collection: 'travel-memory-days', ...rawArgs, id: day.id, draft: true, select })
-    if (current) result.push(...projectAuthorizedCorridorCoordinates({ kind: 'memory', authorized: row(day), raw: row(current), latest: newest ? row(newest) : null, parent, family }))
+  return {
+    async authorizedOwners(kind, ids) {
+      const where = { and: [published, byIds(ids)] }
+      const args = { ...authorizedArgs, limit: ids.length + 1, where, select: ownerSelect }
+      return kind === 'plan'
+        ? payload.find({ collection: 'travel-plans', ...args })
+        : payload.find({ collection: 'travel-memories', ...args })
+    },
+    async rawOwners(kind, ids, latest) {
+      const args = { ...rawArgs, draft: latest, limit: ids.length + 1, where: byIds(ids) }
+      return kind === 'plan'
+        ? payload.find({ collection: 'travel-plans', ...args, select: { ...rawOwnerSelect, planningSections: { anchor: true, geoStops: true } } })
+        : payload.find({ collection: 'travel-memories', ...args, select: rawOwnerSelect })
+    },
+    authorizedDays(memoryIds, limit) {
+      return payload.find({ collection: 'travel-memory-days', ...authorizedArgs, limit,
+        where: { and: [published, { memory: { in: [...memoryIds] } }] }, select: daySelect, sort: 'dayKey' })
+    },
+    rawDays(ids, latest) {
+      return payload.find({ collection: 'travel-memory-days', ...rawArgs, draft: latest, limit: ids.length + 1, where: byIds(ids),
+        select: { ...daySelect, geoAccessRevision: true, moments: { momentKey: true, geo: true } } })
+    },
   }
-  return result
 }
 
 /** One authorization/Geo-lock transaction for common list and projections.
@@ -74,14 +69,14 @@ export async function getTravelCorridor(now = new Date()) {
   let req: PayloadRequest | undefined
   let started = false
   let projects: TravelRuntimeRecord[] | undefined
-  const coordinates = new Map<string, readonly Wgs84Coordinate[]>()
+  let coordinates = new Map<string, readonly Wgs84Coordinate[]>()
   try {
     req = await createLocalReq({ user: user ?? undefined, locale: 'zh-TW', fallbackLocale: false }, payload)
     started = await initTransaction(req)
     if (!started) throw new Error('Travel lock transaction unavailable')
     await lockTravelGeoRequest(req, 'read')
     projects = await authorizedProjects(payload, user, req)
-    for (const project of projects) coordinates.set(project.id, await ownerPoints(payload, req, project, family))
+    coordinates = await readCorridorCoordinateBatches(projects, family, corridorReader(payload, req))
   } catch {
     projects = undefined
     coordinates.clear()

@@ -20,6 +20,15 @@ function currentOwner(raw: Row, latest: Row | null, keys: readonly string[]): la
     (latest._status === 'draft' || (latest._status === 'published' && raw.updatedAt === latest.updatedAt))
 }
 
+/** The verified parent owner gate is shared with the batched child reader. */
+export function currentPublishedCorridorOwner(input: {
+  authorized: Row; raw: Row; latest: Row | null; family: boolean
+}): boolean {
+  return samePublishedOwner(input.authorized, input.raw, ['slug', 'isPrivate']) &&
+    currentOwner(input.raw, input.latest, ['slug', 'isPrivate']) &&
+    (input.raw.isPrivate === false || input.family)
+}
+
 /** This is a server-only projection; callers must read each owner with
  * overrideAccess:false first, then raw data under the shared Geo lock.
  * Latest draft content may veto but never grant an overview point. */
@@ -35,8 +44,7 @@ export function projectAuthorizedCorridorCoordinates(input: {
   const keys = kind === 'plan' ? ['slug', 'isPrivate'] : ['memory', 'dayKey']
   if (!samePublishedOwner(authorized, raw, keys) || !currentOwner(raw, latest, keys)) return []
   if (kind === 'memory') {
-    if (!parent || !samePublishedOwner(parent.authorized, parent.raw, ['slug', 'isPrivate']) ||
-      !currentOwner(parent.raw, parent.latest, ['slug', 'isPrivate']) ||
+    if (!parent || !currentPublishedCorridorOwner({ ...parent, family }) ||
       raw.memory !== parent.raw.id) return []
   } else if (parent) return []
   if ((parent?.raw ?? raw).isPrivate !== false && !family) return []
