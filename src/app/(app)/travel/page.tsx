@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 
 export default async function TravelPage() {
   const now = new Date()
-  const { projects, entries } = await getTravelCorridor(now)
+  const { projects, entries, mapDataUnavailable } = await getTravelCorridor(now)
 
-  return <TravelIndexPage currentDate={now} projects={projects} corridor={<TravelCorridorAtlas entries={entries} />} />
+  return <TravelIndexPage currentDate={now} projects={projects} corridor={<TravelCorridorAtlas entries={entries} mapDataUnavailable={mapDataUnavailable} />} />
 }

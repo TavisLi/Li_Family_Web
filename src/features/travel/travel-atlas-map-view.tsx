@@ -39,7 +39,7 @@ function resetMapView(map: MapLibreMap, groups: readonly TravelAtlasMarkerGroup[
 }
 
 /** Entries must already be filtered for the current reader by their owning data layer. */
-export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, renderLink, tone = 'default', layout = 'atlas', galleryStyle = 'editorial-journal' }: { entries: readonly TravelAtlasEntry<T>[]; renderDetail?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderSummary?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderLink?: (entry: TravelAtlasEntry<T>) => React.ReactNode; tone?: 'default' | 'editorial'; layout?: 'atlas' | 'gallery' | 'plan' | 'corridor'; galleryStyle?: GalleryStyle }) {
+export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, renderLink, tone = 'default', layout = 'atlas', galleryStyle = 'editorial-journal', corridorDataUnavailable = false }: { entries: readonly TravelAtlasEntry<T>[]; renderDetail?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderSummary?: (entry: TravelAtlasEntry<T>) => React.ReactNode; renderLink?: (entry: TravelAtlasEntry<T>) => React.ReactNode; tone?: 'default' | 'editorial'; layout?: 'atlas' | 'gallery' | 'plan' | 'corridor'; galleryStyle?: GalleryStyle; corridorDataUnavailable?: boolean }) {
   const gallery = layout === 'gallery'
   const plan = layout === 'plan'
   const corridor = layout === 'corridor'
@@ -318,7 +318,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, re
 
   const status = state.status === 'loading' ? '地圖載入中' :
     state.status === 'ready' ? '地圖已載入' :
-    state.status === 'empty' ? '目前沒有可顯示的地圖地點' :
+    state.status === 'empty' ? (corridor && corridorDataUnavailable ? '地圖資料暫時無法完整顯示，仍可瀏覽旅行清單' : '目前沒有可顯示的地圖地點') :
     state.reason === 'webgl-unsupported' ? '此裝置不支援地圖，請使用地點清單' :
     state.reason === 'disabled' ? '地圖尚未啟用，請使用地點清單' : '地圖載入失敗，請使用地點清單'
 

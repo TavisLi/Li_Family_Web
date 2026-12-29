@@ -20,6 +20,19 @@ test('keeps the complete synthetic list available while the map loads', () => {
   assert.match(html, /地圖載入中/)
 })
 
+test('distinguishes corridor data fallback from ordinary absence of coordinates and preserves the list', () => {
+  const listOnly = [entries[1]]
+  const ordinary = renderToStaticMarkup(createElement(TravelAtlasMapView, { entries: listOnly, layout: 'corridor' }))
+  assert.match(ordinary, /目前沒有可顯示的地圖地點/)
+  assert.doesNotMatch(ordinary, /地圖資料暫時無法完整顯示/)
+  const degraded = renderToStaticMarkup(createElement(TravelAtlasMapView, { entries: listOnly, layout: 'corridor', corridorDataUnavailable: true }))
+  assert.match(degraded, /role="status"[^>]*>地圖資料暫時無法完整顯示，仍可瀏覽旅行清單/)
+  assert.doesNotMatch(degraded, /目前沒有可顯示的地圖地點/)
+  assert.match(degraded, /沒有座標的合成故事/)
+  const gallery = renderToStaticMarkup(createElement(TravelAtlasMapView, { entries: listOnly, layout: 'gallery', corridorDataUnavailable: true }))
+  assert.doesNotMatch(gallery, /地圖資料暫時無法完整顯示/)
+})
+
 const dom = new Window({ url: 'http://localhost/' })
 let webglAvailable = true
 Object.defineProperty(globalThis, 'window', { value: dom, configurable: true })

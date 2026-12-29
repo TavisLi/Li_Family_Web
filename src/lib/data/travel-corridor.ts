@@ -64,7 +64,7 @@ export async function getTravelCorridor(now = new Date()) {
   const payload = await getPayloadClient()
   const user = await getCurrentUser()
   const recognized = !user || (user.collection === 'users' && ['family', 'admin'].includes(user.role))
-  if (!recognized) return { projects: [], entries: [] }
+  if (!recognized) return { projects: [], entries: [], mapDataUnavailable: false }
   const family = !!user
   let req: PayloadRequest | undefined
   let started = false
@@ -85,6 +85,8 @@ export async function getTravelCorridor(now = new Date()) {
       try { await killTransaction(req) } catch { projects = undefined; coordinates.clear() }
     }
   }
+  // Expose only a generic availability state, not the underlying reason or any counts.
+  const mapDataUnavailable = projects === undefined
   projects ??= await authorizedProjects(payload, user)
-  return { projects, entries: createCorridorEntries(projects, coordinates, now) }
+  return { projects, entries: createCorridorEntries(projects, coordinates, now), mapDataUnavailable: mapDataUnavailable && projects.length > 0 }
 }

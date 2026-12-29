@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { TravelAtlasMap } from './travel-atlas-map'
 import { corridorStatusLabel, filterCorridorEntries, type CorridorEntry, type CorridorStatus } from '@/lib/travel-corridor'
 
-export function TravelCorridorAtlas({ entries }: { entries: readonly CorridorEntry[] }) {
+export function TravelCorridorAtlas({ entries, mapDataUnavailable = false }: { entries: readonly CorridorEntry[]; mapDataUnavailable?: boolean }) {
   const [year, setYear] = useState('all')
   const [status, setStatus] = useState<CorridorStatus | 'all'>('all')
   const years = useMemo(() => [...new Set(entries.map(entry => entry.item.year))].sort().reverse(), [entries])
@@ -33,7 +33,7 @@ export function TravelCorridorAtlas({ entries }: { entries: readonly CorridorEnt
           <p role="status" aria-live="polite" className="min-h-11 self-end py-3 text-sm font-semibold text-slate-700">顯示 {filtered.length} / {entries.length} 趟旅行</p>
         </div>
         {filtered.length === 0 ? <p className="rounded-md border border-slate-300 bg-white p-5 text-slate-700">目前沒有符合篩選條件的旅行，請調整年份或狀態。</p> :
-          <TravelAtlasMap key={year + ':' + status} entries={filtered} layout="corridor" tone="editorial"
+          <TravelAtlasMap key={year + ':' + status} entries={filtered} layout="corridor" tone="editorial" corridorDataUnavailable={mapDataUnavailable}
             renderSummary={entry => <span className="mt-1 block text-xs font-normal">{corridorStatusLabel[entry.item.status]} · {entry.item.range}</span>}
             renderLink={entry => <Link prefetch={false} className="inline-flex min-h-11 items-center text-sm font-semibold text-[#365b4c] underline underline-offset-4 focus-visible:outline focus-visible:outline-2" href={`/travel/${entry.item.slug}`}>前往{entry.title} →</Link>}
           />}
