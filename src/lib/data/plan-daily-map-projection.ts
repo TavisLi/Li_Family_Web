@@ -39,9 +39,16 @@ export function projectPublishedPlanMap(owner:Owner,raw:Record<string,unknown>,s
       const coord=validateWgs84Coordinate({crs:geo.crs,latitude:geo.latitude,longitude:geo.longitude})
       const name=geoRecord(geo.name)?.['zh-TW']
       if(!coord.valid || typeof name!=='string' || !name.trim())continue
+      // Navigation is a separate positive assertion of a verified exact
+      // destination, bound to the current Admin approval via geoContent.
+      // Missing/edited/legacy provenance is map-only even after reapproval.
+      // Never infer a verified entrance from a published WGS84 point alone.
+      const navigationPrefix='[atlas-navigation-verified-v1] '
+      const verifiedNavigation=typeof geo.provenance==='string'&&geo.provenance.startsWith(navigationPrefix)&&
+        Boolean(geo.provenance.slice(navigationPrefix.length).trim())
       const list=bySection.get(entry.owner[2])??[]
       list.push({id:'',title:name,coordinate:coord.coordinate,
-        item:{navigationAllowed:audience==='public'&&owner.isPrivate===false}})
+        item:{navigationAllowed:audience==='public'&&owner.isPrivate===false&&verifiedNavigation}})
       bySection.set(entry.owner[2],list)
     }
     const days:PublishedPlanDay[]=[]

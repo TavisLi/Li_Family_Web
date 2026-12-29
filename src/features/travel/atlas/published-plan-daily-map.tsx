@@ -19,8 +19,8 @@ export function PublishedPlanDailyMap({days}:{days:readonly PublishedPlanDay[]})
     <h3 className="mb-3 font-serif text-xl font-semibold">{day.title}</h3>
     <TravelAtlasMap key={day.key} layout="plan" entries={day.entries} renderDetail={entry=>{
       const link=entry.item.navigationAllowed?buildGoogleMapsNavigation({coordinate:entry.coordinate}):null
-      return link?.status==='ready'?<a href={link.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-md border border-amber-700 px-3 text-sm font-semibold text-amber-800 focus-visible:outline focus-visible:outline-2">在 Google Maps 開啟目的地 ↗</a>:<p className="text-sm text-slate-500">此地點不提供對外導航。</p>
+      return link?.status==='ready'?<a href={link.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-md border border-amber-700 px-3 text-sm font-semibold text-amber-800 focus-visible:outline focus-visible:outline-2">在 Google Maps 開啟目的地 ↗</a>:<p className="text-sm text-slate-500">僅供地圖參考，不提供對外導航；請另行確認入口、停車或集合點。</p>
     }}/>
-    <p className="mt-4 text-xs leading-6 text-slate-500">本機陸地輪廓為位置示意，並非街道或實際路線；家人限定地點不提供外部導航。</p>
+    <p className="mt-4 text-xs leading-6 text-slate-500">本機陸地輪廓為位置示意，並非街道或實際路線；僅公開且已確認的導航目的地提供對外導航。</p>
   </section>
 }
