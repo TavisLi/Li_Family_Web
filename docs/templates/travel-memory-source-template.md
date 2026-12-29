@@ -52,6 +52,9 @@ galleryImages:
    必須透過審核對照保留，不能用 scene 重新產生。建立後保留 scene；
    網頁文字改 title 即可。同一天 scene 不能重複。time 時間、location 地點、
    body 故事、transport 交通；meals 是三餐、lodging 當日住宿。
+   location 使用原有文字欄位，記地點名稱；已知時可附國家／城市／區域或公開地址（例如「海風鎮・海岸區：海風鎮沙灘（合成示例）」）。
+   未知可省略，由 Workflow 利用已授權的照片關聯與 GPS 等證據提出定位候選，原文不被覆寫；矛盾列待確認，私人線索不對外傳送。
+   不新增必填經緯度、CRS、技術 metadata 或發布批准；Source 不代表 Geo 已採納。既有 location 一般文字仍依頁面可見性呈現；Geo 未批准不是文字隱藏機制，公開 Source 不填精確私人地址。
 7. placement type=photo 時 media 填 `assetId`；舊照片可保留路徑；youtube 時只填 youtubeUrl。既有 Current 若確有 null photo 關係，採納候選可用既有 `placementKey` 加 `legacyUnresolvedMedia: true` 明示保留；新 placement 不得使用此標記，也不能用假 `assetId` 補位。
    role 選 hero／inline／gallery。caption 是此使用位置的可見故事文字。
    同照片可在不同片段有不同 caption；同片段不可重複同照片／同 YouTube。
@@ -133,7 +136,7 @@ moments:
   - scene: 海邊第一次散步
     title: 傍晚的散步
     time: '17:00'
-    location: 海風鎮沙灘
+    location: 海風鎮・海岸區：海風鎮沙灘（合成示例）
     body: |
       等待夕陽，也留下合照。
     transport: 步行
