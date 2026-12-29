@@ -147,6 +147,19 @@ test('precheck rejects missing relations, differing owners, FORCE RLS, collision
   }
 })
 
+test('actual PostgreSQL numeric migration batches preserve canonical safe-integer strings', () => {
+  const c = catalogFixture(); c.markers.forEach(m => { m.min_batch = '2'; m.max_batch = '2' })
+  assert.equal(assessMetadataCatalog(c).status, 'PASS')
+  for (const value of ['2.5', '2.0', '2e0', '02', '-1', '', '9007199254740992', null, -1, 2.5]) {
+    const bad = catalogFixture(); bad.markers[0].min_batch = value; bad.markers[0].max_batch = value
+    assert.equal(assessMetadataCatalog(bad).code, 'METADATA_MARKER_UNVERIFIED')
+  }
+  const mismatch = catalogFixture(); mismatch.markers[0].min_batch = '2'; mismatch.markers[0].max_batch = '3'
+  assert.equal(assessMetadataCatalog(mismatch).code, 'METADATA_MARKER_UNVERIFIED')
+  const duplicate = catalogFixture(); duplicate.markers[0].marker_count = '2'
+  assert.equal(assessMetadataCatalog(duplicate).code, 'METADATA_MARKER_UNVERIFIED')
+})
+
 test('real CLI refuses incomplete admission, unavailable handoff and invalid endpoint offline', async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'atlas-meta-entry-')))
   try {

@@ -99,6 +99,19 @@ export async function claimMetadataAttempt(destination, approvedSha) {
   await writeFile(destination + '.attempt', approvedSha + '\n', { flag: 'wx', mode: 0o600 })
 }
 
+// PostgreSQL numeric (OID 1700) and int8 (OID 20) arrive as text in pg.
+// Accept only canonical, finite, nonnegative, safe integral batches, retaining the
+// original values in the receipt. Never coerce malformed, rounded or fractional values.
+export function assessMetadataMarkers(markers) {
+  const safelyIntegral = value => typeof value === 'number' ? Number.isSafeInteger(value) && value >= 0 :
+    typeof value === 'string' && /^(0|[1-9][0-9]{0,15})$/.test(value) &&
+    Number.isSafeInteger(Number(value)) && String(Number(value)) === value
+  return Array.isArray(markers) && markers.length === markerNames.length &&
+    same(markers.map(row => row?.name).sort(), markerNames) && markers.every(row =>
+      (row.marker_count === 1 || row.marker_count === '1') && safelyIntegral(row.min_batch) &&
+      safelyIntegral(row.max_batch) && row.min_batch === row.max_batch)
+}
+
 // This interprets the bounded metadata observation, not the formal inventory
 // gate. It can rule out unsuitable provision cases; no result proves full RLS
 // visibility, an owner capable of provisioning, or a deployed safe projection.
@@ -125,10 +138,6 @@ export function assessMetadataCatalog(catalog) {
       !['schema_count', 'reader_count', 'view_count'].every(key => exactly(collision?.[key], 0))) {
     return block('INVENTORY_NAME_COLLISION_OR_UNKNOWN')
   }
-  const markers = catalog.markers
-  if (!Array.isArray(markers) || markers.length !== markerNames.length ||
-      !same(markers.map(row => row.name).sort(), markerNames) || markers.some(row =>
-        !exactly(row.marker_count, 1) || !Number.isSafeInteger(row.min_batch) || row.min_batch < 0 ||
-        row.min_batch !== row.max_batch)) return block('METADATA_MARKER_UNVERIFIED')
+  if (!assessMetadataMarkers(catalog.markers)) return block('METADATA_MARKER_UNVERIFIED')
   return { status: 'PASS', code: 'METADATA_PRECHECK_VERIFIED', formalInventoryReadiness: 'UNKNOWN' }
 }
