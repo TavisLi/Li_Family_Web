@@ -25,6 +25,8 @@ export interface TravelAtlasEntry<T = unknown> {
   readonly id: string
   readonly title: string
   readonly coordinate?: unknown
+  /** Additional exact, already authorized locations for a single trip. */
+  readonly coordinates?: readonly unknown[]
   readonly item: T
 }
 
@@ -142,18 +144,18 @@ export function projectTravelAtlasEntries<T>(
   const groups = new Map<string, { id: string; coordinate: Wgs84Coordinate; markers: TravelAtlasMapMarker<T>[] }>()
 
   for (const entry of authorizedEntries) {
-    const result = validateWgs84Coordinate(entry.coordinate)
-    if (!result.valid) continue
-
-    const marker = { id: entry.id, title: entry.title, coordinate: result.coordinate, item: entry.item }
-    markers.push(marker)
-
-    const groupId = `coordinate:${result.coordinate.longitude},${result.coordinate.latitude}`
-    const group = groups.get(groupId)
-    if (group) {
-      group.markers.push(marker)
-    } else {
-      groups.set(groupId, { id: groupId, coordinate: result.coordinate, markers: [marker] })
+    const seen = new Set<string>()
+    for (const coordinate of entry.coordinates ?? [entry.coordinate]) {
+      const result = validateWgs84Coordinate(coordinate)
+      if (!result.valid) continue
+      const groupId = `coordinate:${result.coordinate.longitude},${result.coordinate.latitude}`
+      if (seen.has(groupId)) continue
+      seen.add(groupId)
+      const marker = { id: entry.id, title: entry.title, coordinate: result.coordinate, item: entry.item }
+      markers.push(marker)
+      const group = groups.get(groupId)
+      if (group) group.markers.push(marker)
+      else groups.set(groupId, { id: groupId, coordinate: result.coordinate, markers: [marker] })
     }
   }
 

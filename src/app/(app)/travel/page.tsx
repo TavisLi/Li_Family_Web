@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 
+import { TravelCorridorAtlas } from '@/features/travel/travel-corridor-atlas'
 import { TravelIndexPage } from '@/features/travel/travel-index-page'
-import { getTravelProjects } from '@/lib/data/travel'
+import { getTravelCorridor } from '@/lib/data/travel-corridor'
 import { metadataImageUrl } from '@/lib/site-metadata'
 
 export const dynamic = 'force-dynamic'
@@ -18,7 +19,8 @@ export const metadata: Metadata = {
 }
 
 export default async function TravelPage() {
-  const projects = await getTravelProjects()
+  const now = new Date()
+  const { projects, entries, mapDataUnavailable } = await getTravelCorridor(now)
 
-  return <TravelIndexPage projects={projects} />
+  return <TravelIndexPage currentDate={now} projects={projects} corridor={<TravelCorridorAtlas entries={entries} mapDataUnavailable={mapDataUnavailable} />} />
 }
