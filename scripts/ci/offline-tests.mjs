@@ -12,6 +12,7 @@ const historicalCases = new Map([
   ['src/scripts/run-local-closeout-evidence.test.mjs', '^recorded local matrix is bound to current bytes and has a terminal receipt for every fault$'],
 ])
 const files = [
+  'src/features/auth/family-mode-indicator.test.tsx',
   'src/features/home/member-portal-link.test.ts',
   'src/features/member/member-profile-page.test.tsx',
   'src/features/member/typewriter.test.ts',
@@ -150,7 +151,7 @@ const group = process.argv.slice(2).find(arg => arg !== '--list') ?? 'all'
 if (!['all', 'frontend', 'travel'].includes(group)) throw new Error(`Unknown test group: ${group}`)
 const selected = files.filter(file => {
   if (group === 'all') return true
-  if (group === 'frontend') return file.startsWith('src/features/home/') ||
+  if (group === 'frontend') return file.startsWith('src/features/home/') || file.startsWith('src/features/auth/') ||
     file.startsWith('src/features/member/') || file === 'src/lib/site-metadata.test.ts' ||
     file === 'src/lib/data/auth-session.test.ts' || file === 'src/payload/access/is-admin.test.ts' ||
     file === 'src/payload/collections/users.test.ts'
@@ -166,7 +167,7 @@ if (process.argv.includes('--list')) {
     const needsTsx = !file.endsWith('.mjs') || file.startsWith('src/scripts/travel-memory-family-photo-') ||
       file === 'src/scripts/travel-memory-draft-media-handoff.test.mjs'
     const result = spawnSync(process.execPath, [...(historicalCase ? ['--test', `--test-skip-pattern=${historicalCase}`] : []),
-      ...(file === 'src/features/travel/travel-atlas-map.test.tsx' ? ['--experimental-test-module-mocks'] : []),
+      ...(['src/features/travel/travel-atlas-map.test.tsx', 'src/features/auth/family-mode-indicator.test.tsx'].includes(file) ? ['--experimental-test-module-mocks'] : []),
       ...(needsTsx ? ['--import', 'tsx'] : []), file],
       { encoding: 'utf8', env: process.env, maxBuffer: 8 * 1024 * 1024 })
     if (result.status !== 0) {

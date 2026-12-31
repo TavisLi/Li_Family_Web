@@ -2,7 +2,7 @@
 
 import { LockKeyhole, LogOut, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -14,18 +14,27 @@ type FamilyModeIndicatorProps = {
 
 export function FamilyModeIndicator({ session }: FamilyModeIndicatorProps) {
   const pathname = usePathname()
-  const router = useRouter()
   const [pending, setPending] = useState(false)
+  const [logoutError, setLogoutError] = useState(false)
 
   async function logout() {
     setPending(true)
-    await fetch('/api/users/logout', {
-      method: 'POST',
-      credentials: 'include',
-    })
-    setPending(false)
-    router.replace('/')
-    router.refresh()
+    setLogoutError(false)
+    try {
+      const response = await fetch('/api/users/logout', {
+        method: 'POST',
+        credentials: 'include',
+      })
+      if (!response.ok) throw new Error('Logout not confirmed')
+    } catch {
+      setLogoutError(true)
+      setPending(false)
+      return
+    }
+
+    // SPA navigation leaves the authorized document's inline Flight payload
+    // accessible after logout. Replace the whole document instead.
+    window.location.replace('/')
   }
 
   if (!session.isFamilyMode) {
@@ -58,6 +67,7 @@ export function FamilyModeIndicator({ session }: FamilyModeIndicatorProps) {
         <LogOut className="size-4" aria-hidden="true" />
         登出
       </Button>
+      {logoutError && <p role="alert" className="max-w-40 text-xs font-medium text-red-700">無法確認登出成功，請再試一次。</p>}
     </div>
   )
 }
