@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Map as MapLibreMap, Marker as MapLibreMarker, GeoJSONSourceSpecification, StyleSpecification } from 'maplibre-gl'
 import land from './atlas/natural-earth-land.json'
 import { clusterGalleryScreenPoints } from './gallery-marker-clusters'
@@ -26,6 +26,29 @@ const LOCAL_GEOGRAPHY_STYLE: StyleSpecification = {
 
 type MarkerButton = { element: HTMLButtonElement; groupId: string; itemIds: readonly string[] }
 type GalleryStyle = 'editorial-journal' | 'cinematic-timeline' | 'family-scrapbook'
+
+// Draw only from the active card. A second <img> could refetch private, no-store media.
+function syncGalleryPin(buttons: readonly MarkerButton[], selected: string | null, card: HTMLDivElement | null) {
+  for (const { element } of buttons) element.querySelector('canvas')?.remove()
+  if (!selected || !card) return
+  const button = buttons.find(({ itemIds }) => itemIds.length === 1 && itemIds[0] === selected)
+  const image = card.querySelector('img')
+  if (!button || !image?.complete || !image.naturalWidth || !image.naturalHeight) return
+
+  const thumbnail = document.createElement('canvas')
+  thumbnail.width = thumbnail.height = 64
+  thumbnail.setAttribute('aria-hidden', 'true')
+  thumbnail.className = 'pointer-events-none absolute size-8 rounded-full'
+  const side = Math.min(image.naturalWidth, image.naturalHeight)
+  try {
+    const context = thumbnail.getContext('2d')
+    if (!context) return
+    context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, 64, 64)
+    button.element.appendChild(thumbnail)
+  } catch {
+    // Decoding or canvas failure leaves the numbered button usable.
+  }
+}
 
 function resetMapView(map: MapLibreMap, groups: readonly TravelAtlasMarkerGroup[], maxZoom = 8) {
   const coordinates = groups.map((group) => [group.coordinate.longitude, group.coordinate.latitude] as [number, number])
@@ -105,6 +128,10 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, re
       }
     }
   }, [selected, expandedGroupId, expandedGalleryIds, gallery])
+
+  useLayoutEffect(() => {
+    if (gallery) syncGalleryPin(markerButtons.current, selected, photoCard.current)
+  }, [gallery, selected, projection])
 
   useEffect(() => {
     if (gallery && selected && mapContainer.current?.contains(selectionOrigin.current) &&
@@ -267,6 +294,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, re
               buttons.push({ element, groupId, itemIds })
             }
             markerButtons.current = buttons
+            if (gallery) syncGalleryPin(buttons, selectedRef.current, photoCard.current)
             if (previousOrigin) selectionOrigin.current = buttons.find(button => button.itemIds.some(id => previousOrigin.itemIds.includes(id)))?.element ?? listRef.current
             if (focused) {
               const replacement = buttons.find(button => button.itemIds.some(id => focused.itemIds.includes(id)))
@@ -399,7 +427,7 @@ export function TravelAtlasMapView<T>({ entries, renderDetail, renderSummary, re
         )}
       </div>
       {gallery && chosenEntry && (
-        <div ref={photoCard} role="group" aria-label="標記照片" aria-live="polite" className={`relative border-y py-3 ${galleryBorder}`}>
+        <div ref={photoCard} onLoadCapture={() => syncGalleryPin(markerButtons.current, selected, photoCard.current)} role="group" aria-label="標記照片" aria-live="polite" className={`relative border-y py-3 ${galleryBorder}`}>
           <div className="flex items-center justify-between gap-2 pb-2">
             <p className={`text-xs font-semibold ${galleryMuted}`}>照片 {projection.listItems.findIndex(item => item.id === selected) + 1} / {projection.listItems.length}</p>
             <Button type="button" variant="ghost" className="size-11 [.gallery-cinematic_&]:text-white [.gallery-cinematic_&]:hover:bg-white/10" aria-label="關閉標記照片" onClick={clearSelection}>×</Button>
