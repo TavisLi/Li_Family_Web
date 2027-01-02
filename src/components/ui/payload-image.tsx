@@ -12,8 +12,10 @@ const Image = (
   'default' in ImageModule ? ImageModule.default : ImageModule
 ) as typeof ImageModule
 
+type DisplayMedia = Pick<Media, 'altText' | 'url' | 'sizes' | 'width' | 'height'>
+
 type PayloadImageProps = {
-  media: Media | number | null | undefined
+  media: DisplayMedia | number | null | undefined
   fallbackLabel: string
   className?: string
   imageClassName?: string
@@ -25,7 +27,7 @@ type PayloadImageProps = {
   tone?: 'neutral' | 'tavis' | 'lynn' | 'leo' | 'travel'
 }
 
-function getMediaUrl(media: Media | number | null | undefined, preferOriginal = false) {
+function getMediaUrl(media: DisplayMedia | number | null | undefined, preferOriginal = false) {
   if (!media || typeof media === 'number') {
     return null
   }
@@ -37,7 +39,7 @@ function getMediaUrl(media: Media | number | null | undefined, preferOriginal = 
   return media.sizes?.large?.url ?? media.sizes?.medium?.url ?? media.url ?? null
 }
 
-function getMediaDimensions(media: Media | number | null | undefined) {
+function getMediaDimensions(media: DisplayMedia | number | null | undefined) {
   if (!media || typeof media === 'number') {
     return null
   }

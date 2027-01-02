@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { toSafeYouTubeExternalUrl, toYouTubeEmbedUrl } from './youtube'
 import { GalleryNavigationLink, TravelGalleryExplorer } from './travel-gallery-explorer'
 import { TravelMomentAnchor } from './travel-moment-anchor'
+import { TravelCinematicShowcase } from './travel-cinematic-showcase'
 import { SourceBody } from './travel-source-sections'
 
 type OverviewRenderer = ComponentType<{ memory: TravelMemoryOverview }>
@@ -177,6 +178,7 @@ function CinematicOverview({ memory }: { memory: TravelMemoryOverview }) {
             <p className="mt-7 max-w-2xl text-pretty text-base leading-8 text-white/60">
               {memory.summary || '城市、海岸與沿途影像，依發生次序重新剪成一趟旅行。'}
             </p>
+            {memory.days[0] && <Link className="mt-8 inline-flex min-h-11 items-center gap-3 border border-[#ddae73] px-5 py-3 text-sm font-semibold text-[#ddae73] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4" prefetch={false} href={`/travel/${encodeURIComponent(memory.slug)}/day/${encodeURIComponent(memory.days[0].dayKey)}#cinematic-showcase`}>開始電影式旅程 <ArrowRight className="size-4" aria-hidden="true" /></Link>}
           </div>
         </div>
       </section>
@@ -716,9 +718,10 @@ function CinematicDay({ view }: { view: TravelMemoryDayView }) {
         </div>
       </section>
 
+      <TravelCinematicShowcase view={view} />
       <DayLogistics day={view.day} style="cinematic-timeline" />
 
-      <article className="mx-auto grid w-full max-w-7xl gap-10 px-5 py-20 md:grid-cols-[15rem_1fr] md:px-10 md:py-28">
+      <article id="cinematic-day-story" className="scroll-mt-24 mx-auto grid w-full max-w-7xl gap-10 px-5 py-20 md:grid-cols-[15rem_1fr] md:px-10 md:py-28">
         <aside className="md:sticky md:top-28 md:self-start">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#ddae73]">當日時間軸</p>
           <ol className="mt-7 grid gap-1 border-l border-white/15" aria-label="當日時間軸">
