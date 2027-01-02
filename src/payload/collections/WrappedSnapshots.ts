@@ -2,6 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import { canManageContent } from '../access/is-admin'
 import { readWrappedSnapshots, isWrappedFamilyActor } from '../../lib/data/wrapped-release-policy'
+import { protectFamilyWrappedHeroQueries } from '../../lib/data/wrapped-hero-query'
 
 export const WrappedSnapshots: CollectionConfig = {
   slug: 'wrapped-snapshots',
@@ -16,6 +17,7 @@ export const WrappedSnapshots: CollectionConfig = {
     delete: ({ req }) => canManageContent({ user: req.user }),
   },
   hooks: {
+    beforeOperation: [protectFamilyWrappedHeroQueries],
     // Never grant family access to an otherwise private cover simply because it
     // was referenced by a year report. Resolve public eligibility with the
     // existing Media collection policy, including depth=0 and narrow populate.

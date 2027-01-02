@@ -31,6 +31,7 @@ const files = [
   'src/lib/data/phase-7-domain.test.ts',
   'src/lib/data/wrapped-annual-report.test.ts',
   'src/lib/data/wrapped-release-policy.test.ts',
+  'src/lib/data/wrapped-hero-query.test.ts',
   'src/lib/data/travel-memory-child-access.test.ts',
   'src/lib/site-metadata.test.ts',
   'src/lib/travel-atlas.test.ts',
