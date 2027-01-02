@@ -126,18 +126,22 @@ async function readInventory({ config, verifyPeer, verifyConfig = () => {}, auth
     check(io.clientState(client).status === 'T', 'BEGIN_UNVERIFIED')
     if (metadata) {
       const session = (await client.query(steps[++step])).rows
+      // pg timestamptz (OID 1184) returns a Date. Date.parse(Date) stringifies it
+      // and drops milliseconds, incorrectly rejecting an exact fractional expiry.
+      const expiry = session[0]?.rolvaliduntil
+      const expiryMs = expiry instanceof Date ? expiry.getTime() : typeof expiry === 'string' ? Date.parse(expiry) : NaN
       check(session.length === 1 && session[0].database === 'postgres' &&
         session[0].login_role === metadataRole && session[0].effective_role === metadataRole &&
         session[0].read_only === 'on' && session[0].isolation === 'repeatable read' &&
         session[0].rolsuper === false && session[0].rolbypassrls === false && session[0].rolinherit === false &&
         session[0].rolcreatedb === false && session[0].rolcreaterole === false && session[0].rolreplication === false &&
         session[0].rolcanlogin === true && ['0', 0].includes(session[0].memberships) &&
-        session[0].rolvaliduntil && Date.parse(session[0].rolvaliduntil) > Date.now() + activeLimits.elapsedMs &&
-        (metadataRoleValidUntil === null || Date.parse(session[0].rolvaliduntil) === metadataRoleValidUntil),
+        Number.isSafeInteger(expiryMs) && expiryMs > Date.now() + activeLimits.elapsedMs &&
+        (metadataRoleValidUntil === null || expiryMs === metadataRoleValidUntil),
       'ROLE_OR_SESSION_DRIFT')
       snapshot = session[0]
       const envelope = (await client.query(steps[++step])).rows
-      check(envelope.length === 1 && Number(envelope[0].row_count) === 24 &&
+      check(envelope.length === 1 && [24, '24'].includes(envelope[0].row_count) &&
         envelope[0].over_cap === false && Array.isArray(envelope[0].relations) &&
         envelope[0].relations.length === 24 &&
         Buffer.byteLength(JSON.stringify(envelope[0].relations)) <= metadataLimits.logicalCatalogBytes, 'CATALOG_LOGICAL_CAP')
@@ -193,7 +197,7 @@ async function readInventory({ config, verifyPeer, verifyConfig = () => {}, auth
     ...(status === 'PASS' ? { inventory } : {}) }
 }
 
-export async function readAtlasMetadataFixture(config, authorize = () => {}, fixtureLimits = null) {
+export async function readAtlasMetadataFixture(config, authorize = () => {}, fixtureLimits = null, metadataRoleValidUntil = null) {
   assert.equal(config.database, 'postgres')
   assert.equal(config.user, 'atlas_metadata_reader')
   assert.ok(config.host === '127.0.0.1' && config.ssl?.rejectUnauthorized === true && Buffer.isBuffer(config.ssl.ca))
@@ -202,7 +206,8 @@ export async function readAtlasMetadataFixture(config, authorize = () => {}, fix
     assert(Number.isSafeInteger(fixtureLimits.rowCap) && fixtureLimits.rowCap >= 1 && fixtureLimits.rowCap <= 24)
     assert(Number.isSafeInteger(fixtureLimits.responseByteCap) && fixtureLimits.responseByteCap >= 1024 && fixtureLimits.responseByteCap <= 262144)
   }
-  return readInventory({ config, authorize, metadata: true, fixtureLimits,
+  assert(metadataRoleValidUntil === null || Number.isSafeInteger(metadataRoleValidUntil))
+  return readInventory({ config, authorize, metadata: true, fixtureLimits, metadataRoleValidUntil,
     verifyPeer: client => selectTlsPeerEvidence(client, config.host) })
 }
 
