@@ -6,14 +6,15 @@ import { ArrowRight, CalendarDays, Compass, MapPin, Plane } from 'lucide-react'
 import { ImageFallback } from '@/components/ui/image-fallback'
 import { PayloadImage } from '@/components/ui/payload-image'
 import type { TravelRuntimeRecord } from '@/lib/travel-runtime'
-import { classifyTravelPlan } from '@/lib/travel-domain'
+import { classifyTravelPlan, travelCalendarDate } from '@/lib/travel-domain'
 
 type TravelIndexPageProps = {
   currentDate?: Date | string
   projects: TravelRuntimeRecord[]
+  corridor?: ReactNode
 }
 
-export function TravelIndexPage({ currentDate = new Date(), projects }: TravelIndexPageProps) {
+export function TravelIndexPage({ currentDate = new Date(), projects, corridor }: TravelIndexPageProps) {
   const featured = projects[0]
   const now = new Date(currentDate)
   const planning = projects.filter(
@@ -74,6 +75,7 @@ export function TravelIndexPage({ currentDate = new Date(), projects }: TravelIn
         )}
       </section>
 
+      {corridor}
       <section className="mx-auto w-full max-w-7xl px-5 pb-8">
         <div className="grid gap-4 md:grid-cols-3">
           <CorridorNote
@@ -108,6 +110,7 @@ export function TravelIndexPage({ currentDate = new Date(), projects }: TravelIn
               <h2 className="mt-2 bg-gradient-to-r from-slate-950 via-sky-800 to-cyan-600 bg-clip-text text-3xl font-semibold leading-tight tracking-normal text-transparent md:text-5xl">
                 每一站都是可進入的家庭檔案。
               </h2>
+              {corridor && <p className="mt-2 text-sm text-slate-600">完整索引依狀態排列，不受上方地圖篩選影響。</p>}
             </div>
           </div>
 
@@ -278,7 +281,7 @@ function statusLabel(status: TravelRuntimeRecord['status']) {
 }
 
 function formatDateRange(project: TravelRuntimeRecord) {
-  return `${project.startDate.slice(0, 10)} - ${project.endDate.slice(0, 10)}`
+  return `${travelCalendarDate(project.startDate)} - ${travelCalendarDate(project.endDate)}`
 }
 
 function groupDescription(title: string) {

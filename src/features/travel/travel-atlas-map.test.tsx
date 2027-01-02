@@ -20,6 +20,22 @@ test('keeps the complete synthetic list available while the map loads', () => {
   assert.match(html, /地圖載入中/)
 })
 
+test('distinguishes corridor data fallback from ordinary absence of coordinates and preserves the list', () => {
+  const listOnly = [entries[1]]
+  const ordinary = renderToStaticMarkup(createElement(TravelAtlasMapView, { entries: listOnly, layout: 'corridor' }))
+  assert.match(ordinary, /目前沒有可顯示的地圖地點/)
+  assert.doesNotMatch(ordinary, /地圖資料暫時無法完整顯示/)
+  const degraded = renderToStaticMarkup(createElement(TravelAtlasMapView, { entries: listOnly, layout: 'corridor', corridorDataUnavailable: true }))
+  assert.match(degraded, /role="status"[^>]*>地圖資料暫時無法完整顯示，仍可瀏覽旅行清單/)
+  assert.doesNotMatch(degraded, /目前沒有可顯示的地圖地點/)
+  assert.match(degraded, /沒有座標的合成故事/)
+  assert.doesNotMatch(degraded, /位置未提供或無法顯示/)
+  assert.doesNotMatch(degraded, /Natural Earth/)
+  assert.match(ordinary, /位置未提供或無法顯示/)
+  const gallery = renderToStaticMarkup(createElement(TravelAtlasMapView, { entries: listOnly, layout: 'gallery', corridorDataUnavailable: true }))
+  assert.doesNotMatch(gallery, /地圖資料暫時無法完整顯示/)
+})
+
 const dom = new Window({ url: 'http://localhost/' })
 let webglAvailable = true
 Object.defineProperty(globalThis, 'window', { value: dom, configurable: true })
@@ -289,9 +305,10 @@ test('gallery keeps nearby cluster visual, zooms to the cap and offers photo lis
     entries[0],
     { id: 'near', title: '附近照片', coordinate: { crs: 'WGS84', longitude: 120.01, latitude: 23 }, item: null },
     entries[1],
+    { id: 'solo', title: '單張', coordinate: { crs: 'WGS84', longitude: 122, latitude: 23 }, item: null },
   ]
   await act(async () => {
-    root.render(createElement(TravelAtlasMapView, { entries: galleryEntries, layout: 'gallery', galleryStyle: 'cinematic-timeline', renderDetail: entry => createElement('span', {}, entry.title) }))
+    root.render(createElement(TravelAtlasMapView, { entries: galleryEntries, layout: 'gallery', galleryStyle: 'cinematic-timeline', renderDetail: entry => entry.id === 'solo' ? createElement('img', { alt: entry.title }) : createElement('span', {}, entry.title) }))
     await new Promise(resolve => setTimeout(resolve, 0))
   })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
@@ -320,4 +337,68 @@ test('gallery keeps nearby cluster visual, zooms to the cap and offers photo lis
   assert.equal(noLocation.getAttribute('aria-pressed'), 'true')
   assert.match(container.querySelector('[aria-label="標記照片"]')?.textContent ?? '', /沒有座標的合成故事/)
   assert.equal(marker().getAttribute('aria-pressed'), 'false')
+
+  const solo = () => container.querySelector('button[aria-label="選取 單張"]') as unknown as HTMLButtonElement
+  await act(async () => { solo().click() })
+  const image = container.querySelector('[aria-label="標記照片"] img')!
+  assert.equal(solo().querySelector('canvas'), null)
+  Object.defineProperties(image, { complete: { value: true }, naturalWidth: { value: 180 }, naturalHeight: { value: 120 } })
+  const drawImage = mock.fn()
+  const canvas = dom.HTMLCanvasElement.prototype
+  const original = canvas.getContext
+  Object.defineProperty(canvas, 'getContext', { configurable: true, value: () => ({ drawImage }) })
+  t.after(() => { Object.defineProperty(canvas, 'getContext', { configurable: true, value: original }) })
+  await act(async () => { image.dispatchEvent(new dom.Event('load')) })
+  assert.ok(drawImage.mock.calls[0]?.arguments[0] === image)
+  assert.equal(solo().querySelector('canvas')?.getAttribute('aria-hidden'), 'true')
+  assert.equal(solo().querySelector('img'), null)
+  await act(async () => FakeMap.latest.fire('moveend'))
+  assert.ok(solo().querySelector('canvas'))
+  await act(async () => noLocation.click())
+  assert.equal(solo().querySelector('canvas'), null)
+  await act(async () => { image.dispatchEvent(new dom.Event('load')) })
+  assert.equal(solo().querySelector('canvas'), null)
+})
+
+test('corridor coincident marker focuses choices and Escape clears group; selection detail links outside the map', async (t) => {
+  FakeMarker.created = []
+  const container = dom.document.createElement('div')
+  dom.document.body.appendChild(container)
+  const root = createRoot(container as unknown as HTMLElement)
+  t.after(async () => { await act(async () => root.unmount()); container.remove() })
+  const groupedEntries = [
+    entries[0],
+    { id: 'synthetic:two', title: '合成地點二', coordinate: { crs: 'WGS84', longitude: 120, latitude: 23 }, item: null },
+    entries[1],
+  ]
+  await act(async () => {
+    root.render(createElement(TravelAtlasMapView, {
+      entries: groupedEntries, layout: 'corridor',
+      renderLink: entry => createElement('a', { href: '/travel/synthetic-' + entry.id.slice(-3) }, '前往' + entry.title)
+    }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  await act(async () => FakeMap.latest.fire('load'))
+  const marker = FakeMarker.created[0].options.element
+  assert.equal(marker.getAttribute('aria-label'), '同地點 2 趟旅行')
+  await act(async () => marker.click())
+  const group = container.querySelector('[role="group"][aria-label="同地點的項目"]')!
+  const choice = group.querySelector('button')!
+  assert.equal(dom.document.activeElement, choice)
+  assert.equal(marker.getAttribute('aria-expanded'), 'true')
+  await act(async () => { choice.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  assert.equal(marker.getAttribute('aria-expanded'), 'false')
+  assert.equal(dom.document.activeElement, marker)
+  await act(async () => marker.click())
+  await act(async () => group.querySelector("button")!.click())
+  const details = container.querySelector('[role="group"][aria-label="地點詳情"]')!
+  assert.ok(details.querySelector('a[href^="/travel/synthetic-"]'))
+  assert.equal(FakeMap.latest.options.container.contains(details as unknown as Node), false)
+  assert.equal(details.classList.contains('absolute'), false)
+  const clear = [...container.querySelectorAll('button')].find(button => button.textContent === '清除選取')!
+  await act(async () => clear.click())
+  assert.equal(marker.getAttribute('aria-pressed'), 'false')
+  assert.equal(marker.getAttribute('aria-expanded'), 'false')
+  assert.equal(dom.document.activeElement, marker)
 })

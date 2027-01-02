@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useId, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import type { TravelAtlasEntry } from '@/lib/travel-atlas'
 import { cn } from '@/lib/utils'
 import { TravelAtlasMapView } from './travel-atlas-map-view'
@@ -11,7 +12,17 @@ export function TravelGalleryExplorer({ entries, cards, children, style }: {
   children: React.ReactNode
   style: 'editorial-journal' | 'cinematic-timeline' | 'family-scrapbook'
 }) {
-  const [view, setView] = useState<'相簿' | '地圖'>('相簿')
+  const searchParams = useSearchParams()
+  const view = searchParams?.get('view') === 'map' ? '地圖' : '相簿'
+
+  function setView(label: '相簿' | '地圖') {
+    // Display preference only; never persist photo IDs, coordinates, or private data.
+    // Next synchronizes native history updates with useSearchParams without a fetch.
+    const url = new URL(window.location.href)
+    if (label === '地圖') url.searchParams.set('view', 'map')
+    else url.searchParams.delete('view')
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+  }
   const id = useId()
 
   return (
@@ -43,4 +54,26 @@ export function TravelGalleryExplorer({ entries, cards, children, style }: {
       </div>
     </div>
   )
+}
+
+/** A native navigation revalidates authorization and avoids a stalled client RSC
+ * transition when returning from a story. Preserve only the display preference. */
+export function GalleryNavigationLink({ href, children, ...props }: Omit<React.ComponentProps<'a'>, 'href'> & { href: string }) {
+  const searchParams = useSearchParams()
+  const [pending, setPending] = useState(false)
+  const target = new URL(href, 'https://gallery.invalid')
+  if (searchParams?.get('view') === 'map' && target.searchParams.get('type') !== 'youtube') {
+    target.searchParams.set('view', 'map')
+  }
+  useEffect(() => {
+    const reset = () => setPending(false)
+    window.addEventListener('pageshow', reset)
+    return () => window.removeEventListener('pageshow', reset)
+  }, [])
+  return <a {...props} href={`${target.pathname}${target.search}${target.hash}`} aria-busy={pending || undefined} onClick={event => {
+    props.onClick?.(event)
+    if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) setPending(true)
+  }}>
+    {children}{pending && <span role="status" className="ml-2 text-xs font-normal">載入中…</span>}
+  </a>
 }

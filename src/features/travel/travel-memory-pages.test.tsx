@@ -408,6 +408,11 @@ assert.match(
 )
 assert.match(galleryHtml, /南山文化旅遊區的海上觀音。/)
 assert.match(galleryHtml, /location=/)
+// Location lists stay collapsed at initial entry and expose the current selection.
+assert.match(galleryHtml, /<details[^>]*>\s*<summary[^>]*>[\s\S]*?地點：所有地點（1）/)
+assert.doesNotMatch(galleryHtml, /<details[^>]*\bopen(?:=|>)/)
+assert.match(galleryHtml, /aria-label="按地點篩選媒體"/)
+assert.match(galleryHtml, /max-h-64[\s\S]*overflow-y-auto/)
 
 const privatePhoto: Media = {
   ...photo,
