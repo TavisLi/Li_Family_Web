@@ -100,10 +100,8 @@ export function isWrappedAvailable({
     return false
   }
 
-  const month = currentDate.getUTCMonth()
   const publishedAt = new Date(snapshot.publishedAt)
-
-  return month === 11 && publishedAt.getTime() <= currentDate.getTime()
+  return Number.isFinite(publishedAt.getTime()) && Number.isFinite(currentDate.getTime()) && publishedAt.getTime() <= currentDate.getTime()
 }
 
 export function buildBucketCompletionTimelineEvent(

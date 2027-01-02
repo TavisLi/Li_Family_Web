@@ -24,9 +24,7 @@ export function WrappedPage({ data }: WrappedPageProps) {
             年度時光報告正在醞釀
           </h1>
           <p className="mt-6 max-w-2xl text-base leading-8 text-slate-300 md:text-lg">
-            {data.previewReason === 'no-published-snapshot'
-              ? '目前沒有已發布的年度報告。年度資料尚待整理或確認，並不代表沒有家庭紀錄。'
-              : '目前不在年度報告開放期間。開放後可在這裡閱讀完整年度故事。'}
+            目前沒有已發布的年度報告。年度資料尚待整理或確認，並不代表沒有家庭紀錄。
           </p>
           <p className="mt-6 inline-flex items-center gap-2 rounded-md border border-white/15 bg-white/10 px-3 py-2 text-sm font-medium text-slate-200 backdrop-blur-xl">
             <LockKeyhole className="size-4" aria-hidden="true" />
