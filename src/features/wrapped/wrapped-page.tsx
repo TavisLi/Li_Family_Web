@@ -1,6 +1,5 @@
 import { LockKeyhole, Sparkles } from 'lucide-react'
 
-import { PayloadImage } from '@/components/ui/payload-image'
 import type { WrappedPageData } from '@/lib/data/wrapped'
 import { WrappedStoryLoader } from './wrapped-story-loader'
 
@@ -19,38 +18,24 @@ export function WrappedPage({ data }: WrappedPageProps) {
         <div>
           <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-sm font-semibold text-cyan-100 backdrop-blur-xl">
             <Sparkles className="size-4" aria-hidden="true" />
-            Family Wrapped
+            年度時光報告
           </p>
-          <h1 className="mt-6 max-w-3xl text-[clamp(3rem,12vw,4.25rem)] font-semibold leading-[1.02] tracking-normal md:text-[clamp(3.25rem,4vw,3.8rem)] lg:whitespace-nowrap">
+          <h1 className="mt-6 max-w-3xl text-[clamp(2rem,9vw,4.25rem)] font-semibold leading-[1.02] tracking-normal md:text-[clamp(3.25rem,4vw,3.8rem)] lg:whitespace-nowrap">
             年度時光報告正在醞釀
           </h1>
           <p className="mt-6 max-w-2xl text-base leading-8 text-slate-300 md:text-lg">
-            {data.previewReason === 'no-published-snapshot'
-              ? '目前還沒有已發布的年度報告。資料模型已就緒，發布後會自動切換為全屏故事頁。'
-              : '年度報告已準備，但目前不是發布季。到了十二月，這裡會打開完整故事翻頁體驗。'}
+            目前沒有已發布的年度報告。年度資料尚待整理或確認，並不代表沒有家庭紀錄。
           </p>
           <p className="mt-6 inline-flex items-center gap-2 rounded-md border border-white/15 bg-white/10 px-3 py-2 text-sm font-medium text-slate-200 backdrop-blur-xl">
             <LockKeyhole className="size-4" aria-hidden="true" />
-            家人模式限定內容，訪客不會收到私密統計資料。
+            此頁需以家人模式登入。
           </p>
         </div>
 
         <div className="rounded-lg border border-white/15 bg-white/10 p-4 shadow-2xl shadow-cyan-950/20 backdrop-blur-xl">
-          <PayloadImage
-            className="aspect-[4/3] rounded-md"
-            fallbackLabel="Family Wrapped"
-            media={data.snapshot?.heroMedia}
-            priority
-            sizes="(min-width: 1024px) 50vw, 100vw"
-            tone="leo"
-          />
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            {(data.snapshot?.stats ?? []).slice(0, 3).map((stat) => (
-              <div className="rounded-md border border-white/10 bg-white/[0.06] p-3" key={stat.id ?? stat.label}>
-                <p className="text-2xl font-semibold tracking-normal">{stat.value}</p>
-                <p className="mt-1 text-xs font-medium text-slate-400">{stat.label}</p>
-              </div>
-            ))}
+          <div className="flex min-h-64 flex-col justify-end rounded-lg border border-white/15 bg-gradient-to-br from-slate-800 to-cyan-950 p-7 sm:aspect-[4/3]">
+            <p className="text-3xl font-semibold text-cyan-100">等待下一份年度報告</p>
+            <p className="mt-4 text-sm leading-7 text-slate-300">未開放的年度報告不會在此顯示統計或封面。</p>
           </div>
         </div>
       </section>

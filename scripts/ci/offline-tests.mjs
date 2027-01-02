@@ -29,6 +29,9 @@ const files = [
   'src/lib/data/family-media-response.test.ts',
   'src/scripts/api-response-cache-policy.test.mjs',
   'src/lib/data/phase-7-domain.test.ts',
+  'src/lib/data/wrapped-annual-report.test.ts',
+  'src/lib/data/wrapped-release-policy.test.ts',
+  'src/lib/data/wrapped-hero-query.test.ts',
   'src/lib/data/travel-memory-child-access.test.ts',
   'src/lib/site-metadata.test.ts',
   'src/lib/travel-atlas.test.ts',
@@ -153,7 +156,7 @@ const selected = files.filter(file => {
   if (group === 'all') return true
   if (group === 'frontend') return file.startsWith('src/features/home/') || file.startsWith('src/features/auth/') ||
     file.startsWith('src/features/member/') || file === 'src/lib/site-metadata.test.ts' ||
-    file === 'src/lib/data/auth-session.test.ts' || file === 'src/payload/access/is-admin.test.ts' ||
+    file === 'src/lib/data/auth-session.test.ts' || file.startsWith('src/lib/data/wrapped-') || file === 'src/lib/data/phase-7-domain.test.ts' || file === 'src/payload/access/is-admin.test.ts' ||
     file === 'src/payload/collections/users.test.ts'
   return file.startsWith('src/scripts/family-photo-') || file.startsWith('src/scripts/issue180/') || file.includes('travel') || file.includes('seed-') || file.includes('daily-hero') ||
     file === 'src/payload/r2.test.ts' || file === 'src/payload/r2-preview.test.ts' || file === 'src/lib/data/family-media-response.test.ts'

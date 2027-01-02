@@ -100,7 +100,7 @@ export function HomePageView({
     ? '年度時光報告為家人模式限定。'
     : wrappedCta.available
       ? `開啟 ${wrappedCta.year} 年度時光報告。`
-      : `${wrappedCta.year ?? new Date().getFullYear()} 年度報告正在醞釀，發布季會自動開啟。`
+      : '年度報告正在醞釀，正式發布後即可閱讀。'
 
   return (
     <main className="overflow-hidden">
@@ -344,7 +344,7 @@ export function HomePageView({
                   ) : (
                     <Sparkles className="size-4" aria-hidden="true" />
                   )}
-                  {wrappedCta.available ? '已發布' : '季節性預告'}
+                  {wrappedCta.available ? '已發布' : '待發布'}
                 </span>
               }
               description={wrappedDescription}

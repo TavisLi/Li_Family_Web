@@ -10,7 +10,7 @@ test('Payload API responses cannot be shared across users', async () => {
   const require = createRequire(import.meta.url)
   const { pathToRegexp } = require('next/dist/compiled/path-to-regexp')
   const matcher = pathToRegexp(api.source)
-  for (const route of ['/api/media/2', '/api/travel-memory-days', '/api/graphql', '/api/users/login', '/api/family-media/2/original', '/api/og-default-extra', '/api/og-default/private']) {
+  for (const route of ['/api/media/2', '/api/travel-memory-days', '/api/wrapped-snapshots', '/api/graphql', '/api/users/login', '/api/family-media/2/original', '/api/og-default-extra', '/api/og-default/private']) {
     assert(matcher.test(route), `must protect ${route}`)
   }
   for (const route of ['/api/og-default', '/api/og-default/', '/brand/example.png', '/travel/example']) {
