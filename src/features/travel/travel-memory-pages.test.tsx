@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { parseTravelMarkdown } from '@/scripts/seed-content'
 import { toTravelMemoryGallery, toTravelMemoryOverview } from '@/lib/travel-memory'
 
+import * as Showcase from './travel-cinematic-showcase'
 import type { Media, TravelMemoryDay } from '@/payload/payload-types'
 import type {
   TravelMemoryDayView,
@@ -273,6 +274,37 @@ for (const [style, layout, landmark, structure] of [
   assert.match(html, new RegExp(landmark))
   assert.match(html, structure)
 }
+// Showcase is an opt-in cinematic enhancement of the existing authorized day page.
+const cinematicShowcaseHtml = renderToStaticMarkup(<TravelMemoryDayPage view={{ ...dayView, memory: overview('cinematic-timeline') }} />)
+assert.match(cinematicShowcaseHtml, /data-cinematic-showcase="true"/)
+assert.match(cinematicShowcaseHtml, /data-showcase-presentation="cinema"/)
+assert.match(cinematicShowcaseHtml, /data-showcase-screen="true"/)
+const syntheticCover: Media = { ...photo, altText: 'synthetic only', familyAssetKey: 'd'.repeat(64), sourcePath: 'SYNTHETIC-SHOWCASE-PRIVATE-SOURCE', url: '/api/family-media/26/original', sizes: { large: { url: '/api/family-media/26/large' }, medium: { url: '/api/family-media/26/medium' } } }
+const projectedCover = (Showcase as typeof Showcase & { projectShowcaseMedia: (media: Media) => unknown }).projectShowcaseMedia
+assert.equal(typeof projectedCover, 'function', 'server allowlist projection is mandatory')
+assert.deepEqual(projectedCover(syntheticCover), { altText: 'synthetic only', url: '/api/family-media/26/large' })
+const immersiveCoverHtml = renderToStaticMarkup(<TravelMemoryDayPage view={{ ...dayView, memory: { ...overview('cinematic-timeline'), coverImage: syntheticCover } }} />)
+assert.match(immersiveCoverHtml, /data-showcase-hero-title="true"/)
+assert.match(immersiveCoverHtml, /src="\/api\/family-media\/26\/large"/)
+
+assert.match(cinematicShowcaseHtml, /md:aspect-\[21\/9\]/)
+assert.match(cinematicShowcaseHtml, /地區總覽/)
+assert.match(cinematicShowcaseHtml, /data-showcase-transport="true"/)
+assert.match(cinematicShowcaseHtml, /aria-live="polite"/)
+assert.match(cinematicShowcaseHtml, /class="sr-only">第 1 \/ \d+ 幕 · 地區總覽/)
+assert.match(cinematicShowcaseHtml, /電影章節/)
+assert.match(cinematicShowcaseHtml, /本展示尚未連結有序地理投影/)
+assert.match(cinematicShowcaseHtml, /id="cinematic-day-story"/)
+assert.doesNotMatch(cinematicShowcaseHtml, /geoAccessRevision|confirmedBy|approvalSnapshot/)
+assert.match(cinematicHtml, /開始電影式旅程/)
+for (const style of ['editorial-journal', 'family-scrapbook'] as const) {
+  assert.doesNotMatch(renderToStaticMarkup(<TravelMemoryDayPage view={{ ...dayView, memory: overview(style) }} />), /data-cinematic-showcase/)
+}
+const emptyShowcaseHtml = renderToStaticMarkup(<TravelMemoryDayPage view={{ ...dayView, memory: { ...overview('cinematic-timeline'), coverImage: null }, day: { ...day, moments: [] } }} />)
+assert.match(emptyShowcaseHtml, /影像尚未提供/)
+assert.doesNotMatch(emptyShowcaseHtml, /data-showcase-hero-title="true"/)
+assert.match(emptyShowcaseHtml, /閱讀完整每日故事|電影章節/)
+
 const dayHtml = renderToStaticMarkup(<TravelMemoryDayPage view={dayView} />)
 assert.match(dayHtml, /南山文化旅遊區的海上觀音。/)
 assert.match(dayHtml, /alt="海上觀音的無障礙替代文字"/)
